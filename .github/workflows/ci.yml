@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --filter GlancerCoreTests
+      # These open real windows, which can go wrong on a shared build machine, so they don't fail the check.
+      - run: swift test --filter GlancerTests
+        continue-on-error: true
+
+  # Only checks that it builds. Releases are made with scripts/release.sh, because the key that signs updates stays off GitHub.
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/package.sh
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}

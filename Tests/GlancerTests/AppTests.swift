@@ -1,0 +1,565 @@
+import AppKit
+import Carbon.HIToolbox
+@testable import Glancer
+import GlancerCore
+import Testing
+
+/// Settings only for tests. Always the same name, because macOS keeps an empty file for every name ever used.
+@MainActor
+func useEmptySettings() {
+    SettingsStore.defaults = UserDefaults(suiteName: "glancer.tests")!
+    SettingsStore.defaults.removePersistentDomain(forName: "glancer.tests")
+}
+
+/// These tests open real windows, with a drawing instead of the camera and settings of their own.
+@MainActor
+final class TestApp {
+    let preferences: Preferences
+    let delegate: AppDelegate
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("GlancerTests-\(UUID().uuidString)")
+    var coordinator: MirrorCoordinator { delegate.coordinator }
+
+    init(_ change: (Preferences) -> Void = { _ in }) async {
+        setenv("GLANCER_DEMO", "1", 1)
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        useEmptySettings()
+        preferences = Preferences()
+        preferences.welcomed = true
+        preferences.snapFolder = folder.path
+        change(preferences)
+        delegate = AppDelegate(preferences: preferences)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        precondition(coordinator.camera.isDemo, "Tests must never use the camera")
+        await settle()
+    }
+
+    /// Lets the app react to what just happened.
+    func settle(_ seconds: Double = 0.08) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    func until(_ limit: Double = 3, _ condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(limit)
+        while !condition() {
+            if Date() > end { return false }
+            await settle(0.02)
+        }
+        return true
+    }
+
+    /// Everything that must be off whenever no mirror is on screen.
+    var isFullyOff: Bool {
+        !coordinator.isOpen && coordinator.camera.state == .off && coordinator.mic.state == .off
+            && coordinator.countdown == nil && !coordinator.showsReactions && coordinator.window == nil
+    }
+
+    var savedFiles: [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
+
+    func finish() async {
+        coordinator.close()
+        _ = await until { self.isFullyOff }
+        delegate.snapEditors.models.keys.forEach { $0.close() }
+        delegate.notch.update(enabled: false)
+        NSStatusBar.system.removeStatusItem(delegate.statusItem)
+        _ = HotKey.shared.register(nil)
+        useEmptySettings()
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+@MainActor
+private func size(of file: URL) -> CGSize? {
+    guard let image = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data()) else { return nil }
+    return CGSize(width: image.pixelsWide, height: image.pixelsHigh)
+}
+
+@Suite(.serialized) @MainActor
+struct AppTests {
+    // MARK: Each feature alone
+
+    @Test func opensAndClosesBothWays() async {
+        for home in Presentation.allCases {
+            let app = await TestApp { $0.presentation = home }
+            #expect(app.isFullyOff)
+            app.coordinator.toggle()
+            await app.settle()
+            #expect(app.coordinator.home == home)
+            #expect(app.coordinator.window?.isVisible == true)
+            #expect(app.coordinator.camera.state == .running)
+            app.coordinator.toggle()
+            #expect(await app.until { app.isFullyOff })
+            await app.finish()
+        }
+    }
+
+    @Test func everyShapeAndProportionFitsItsWindow() async {
+        let app = await TestApp { $0.presentation = .window }
+        app.coordinator.open()
+        for shape in MirrorShape.allCases {
+            for aspect in shape.isSquare ? [WindowAspect.wide] : WindowAspect.allCases {
+                app.preferences.shape = shape
+                app.preferences.aspect = aspect
+                await app.settle(0.04)
+                let frame = app.coordinator.window!.frame
+                let ratio = shape.isSquare ? 1 : aspect.ratio ?? app.preferences.freeRatio
+                #expect(abs(frame.width / frame.height - ratio) < 0.02, "\(shape) \(aspect): \(frame.size)")
+            }
+        }
+        await app.finish()
+    }
+
+    @Test func everyPlacementStaysOnScreen() async {
+        let app = await TestApp { $0.presentation = .window }
+        for spot in ScreenSpot.allCases {
+            app.preferences.placement = spot
+            app.coordinator.open()
+            let window = app.coordinator.window!
+            #expect(window.screen?.visibleFrame.insetBy(dx: -1, dy: -1).contains(window.frame) == true, "\(spot)")
+            app.coordinator.close()
+        }
+        await app.finish()
+    }
+
+    @Test func opensWhereItWasLeftEvenIfThatIsChosenAfterwards() async {
+        let app = await TestApp { $0.presentation = .window }
+        app.coordinator.open()
+        let left = NSPoint(x: app.coordinator.window!.frame.minX - 170, y: app.coordinator.window!.frame.minY - 210)
+        app.coordinator.window!.setFrameOrigin(left)
+        app.preferences.placement = .manual
+        await app.settle()
+        #expect(app.coordinator.window!.frame.origin == left)
+        app.coordinator.close()
+        app.coordinator.open()
+        #expect(app.coordinator.window!.frame.origin == left)
+        await app.finish()
+    }
+
+    @Test func snapSavesWithTheWindowsProportions() async throws {
+        let app = await TestApp { $0.presentation = .window; $0.shape = .heart; $0.snapAutoSave = true; $0.snapFrame = .plain }
+        app.coordinator.open()
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.savedFiles.count == 1 })
+        let picture = try #require(size(of: app.savedFiles[0]))
+        #expect(abs(picture.width / picture.height - 1) < 0.01)
+        #expect(app.coordinator.toast?.hasPrefix("Saved to") == true)
+        await app.finish()
+    }
+
+    @Test func snapOpensTheEditorOtherwise() async {
+        let app = await TestApp()
+        app.coordinator.open()
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.delegate.snapEditors.models.count == 1 })
+        #expect(app.savedFiles.isEmpty)
+        #expect(app.delegate.snapEditors.models.values.first?.hasChanges == false)
+        await app.finish()
+    }
+
+    @Test func countdownCanBeStopped() async {
+        let app = await TestApp { $0.presentation = .window; $0.snapCountdown = true; $0.snapAutoSave = true }
+        app.coordinator.open()
+        app.coordinator.pressShutter()
+        #expect(await app.until { app.coordinator.countdown == 3 })
+        app.coordinator.pressShutter()
+        #expect(app.coordinator.countdown == nil)
+        await app.settle(3.3)
+        #expect(app.savedFiles.isEmpty)
+        await app.finish()
+    }
+
+    @Test func micCheckFollowsItsSwitchAndTheMirror() async {
+        let app = await TestApp { $0.presentation = .window }
+        app.preferences.micCheck = true
+        await app.settle()
+        #expect(app.coordinator.mic.state == .off) // nothing listens while the mirror is closed
+        app.coordinator.open()
+        #expect(app.coordinator.mic.state == .running)
+        app.preferences.micCheck = false
+        #expect(await app.until { app.coordinator.mic.state == .off })
+        #expect(app.coordinator.isOpen)
+        await app.finish()
+    }
+
+    @Test func undoCoversDrawing() async {
+        let app = await TestApp()
+        let model = app.delegate.snapEditors.open(DemoPicture.image, preferences: app.preferences, avoiding: nil)
+        model.draw(Stroke(points: [CGPoint(x: 0.2, y: 0.2)], color: RGBA(hex: 0), width: 0.02))
+        await app.settle()
+        #expect(model.hasChanges)
+        model.undoManager.undo()
+        #expect(model.strokes.isEmpty)
+        model.undoManager.redo()
+        #expect(model.strokes.count == 1)
+        #expect(model.save())
+        #expect(!model.hasChanges)
+        #expect(app.savedFiles.count == 1)
+        await app.finish()
+    }
+
+    @Test func damagedSettingsFallBackToDefaults() async {
+        let app = await TestApp()
+        for key in ["shape", "zoom", "placement", "appIcon", "shortcut"] { SettingsStore.defaults.set("{{not json", forKey: key) }
+        SettingsStore.defaults.set("\"dusk\"", forKey: "appIcon") // an icon from an older version
+        let read = Preferences()
+        #expect(read.shape == .rectangle && read.zoom == 1 && read.placement == .topCenter && read.appIcon == .standard && read.shortcut == nil)
+        await app.finish()
+    }
+
+    // MARK: Features overlapping
+
+    @Test(arguments: [Presentation.popover, .window])
+    func switchesHomesWhileOpen(from first: Presentation) async {
+        let app = await TestApp { $0.presentation = first; $0.micCheck = true }
+        app.coordinator.open()
+        await app.settle(0.3)
+        let second: Presentation = first == .popover ? .window : .popover
+        app.preferences.presentation = second
+        #expect(await app.until { app.coordinator.home == second && app.coordinator.window?.isVisible == true })
+        #expect(app.coordinator.camera.state == .running)
+        #expect(app.coordinator.mic.state == .running)
+        await app.finish()
+    }
+
+    @Test func pictureFollowsTheMirrorFromWindowToPopover() async {
+        let app = await TestApp { $0.presentation = .window }
+        for home in [Presentation.window, .popover, .window, .popover] {
+            app.preferences.presentation = home
+            await app.settle()
+            app.coordinator.open()
+            await app.settle(0.3)
+            let picture = app.coordinator.camera.pictureLayer
+            for _ in 0..<4 { // each change redraws the floating window's view too, even while it is hidden
+                #expect(!picture.isHidden)
+                let view = picture.superlayer?.delegate as? NSView
+                #expect(view?.window != nil && view?.window === app.coordinator.window, "\(home)")
+                app.preferences.geometry = app.preferences.geometry.flipped
+                await app.settle()
+            }
+            app.coordinator.close()
+            #expect(await app.until { app.isFullyOff })
+        }
+        await app.finish()
+    }
+
+    @Test func quickClicksNeverGetStuck() async {
+        let app = await TestApp { $0.presentation = .popover }
+        app.coordinator.toggle()
+        await app.settle(0.2)
+        app.coordinator.toggle() // closing, which takes a moment
+        app.coordinator.toggle() // changed my mind
+        await app.settle(1.2)
+        #expect(app.coordinator.isOpen && app.coordinator.window?.isVisible == true)
+        app.coordinator.toggle()
+        app.coordinator.toggle()
+        app.coordinator.toggle()
+        await app.settle(1.2)
+        #expect(app.isFullyOff)
+        await app.finish()
+    }
+
+    @Test func closingDuringTheCountdownTakesNoSnap() async {
+        for home in Presentation.allCases {
+            let app = await TestApp { $0.presentation = home; $0.snapCountdown = true; $0.snapAutoSave = true }
+            app.coordinator.open()
+            app.coordinator.takeSnap()
+            #expect(await app.until { app.coordinator.countdown == 1 })
+            app.coordinator.close()
+            await app.settle(1.3)
+            #expect(app.isFullyOff && app.savedFiles.isEmpty)
+            await app.finish()
+        }
+    }
+
+    @Test func turningSnapsOffStopsTheCountdown() async {
+        let app = await TestApp { $0.presentation = .window; $0.snapCountdown = true }
+        app.coordinator.open()
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.coordinator.countdown != nil })
+        app.preferences.snapsEnabled = false
+        #expect(await app.until(0.5) { app.coordinator.countdown == nil }) // well before it would end by itself
+        await app.finish()
+    }
+
+    @Test func changingShapeDuringTheCountdownUsesTheNewShape() async throws {
+        let app = await TestApp { $0.presentation = .window; $0.snapCountdown = true; $0.snapAutoSave = true; $0.snapFrame = .plain }
+        app.coordinator.open()
+        app.coordinator.takeSnap()
+        await app.settle(0.3)
+        app.preferences.aspect = .tall
+        #expect(await app.until(5) { app.savedFiles.count == 1 })
+        let picture = try #require(size(of: app.savedFiles[0]))
+        #expect(abs(picture.width / picture.height - 9.0 / 16) < 0.01)
+        await app.finish()
+    }
+
+    @Test func aFailedAutomaticSaveKeepsThePhoto() async {
+        let app = await TestApp { $0.snapAutoSave = true; $0.snapFolder = "/dev/null/nowhere" }
+        app.coordinator.open()
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.delegate.snapEditors.models.count == 1 })
+        let model = app.delegate.snapEditors.models.values.first
+        #expect(model?.message != nil && model?.hasChanges == true)
+        await app.finish()
+    }
+
+    @Test(.enabled("needs a display with a notch") { await MainActor.run { NotchTrigger.isAvailable } })
+    func turningTheNotchOffClosesThePopoverHangingFromIt() async {
+        let app = await TestApp { $0.presentation = .popover }
+        app.coordinator.open(from: app.delegate.notch.anchor)
+        await app.settle(0.3)
+        #expect(app.coordinator.window?.isVisible == true)
+        app.preferences.notchTrigger = false
+        #expect(await app.until { app.isFullyOff })
+        await app.finish()
+    }
+
+    @Test func hidingTheAppTurnsTheCameraOff() async {
+        for home in Presentation.allCases {
+            let app = await TestApp { $0.presentation = home; $0.micCheck = true }
+            app.coordinator.open()
+            await app.settle(0.3)
+            app.delegate.applicationDidHide(Notification(name: NSApplication.didHideNotification))
+            #expect(await app.until { app.isFullyOff })
+            await app.finish()
+        }
+    }
+
+    @Test func aHugeWindowFitsAndStaysPutWhenSomethingElseChanges() async {
+        for aspect in [WindowAspect.wide, .tall] {
+            let app = await TestApp { $0.presentation = .window; $0.windowArea = 9_000_000; $0.aspect = aspect }
+            app.coordinator.open()
+            let window = app.coordinator.window!, frame = window.frame
+            #expect(window.screen!.visibleFrame.contains(frame))
+            app.preferences.mirrored.toggle()
+            await app.settle()
+            #expect(window.frame == frame)
+            await app.finish()
+        }
+    }
+
+    @Test func thePopoversFallbackWindowKeepsThePopoversClosing() async {
+        let app = await TestApp { $0.presentation = .popover; $0.popoverClosing = .clickAway; $0.closeOnClickAway = false }
+        app.coordinator.defaultAnchor = { nil }
+        app.coordinator.open()
+        #expect(app.coordinator.home == .window)
+        #expect(app.coordinator.closesPanelOnClickAway)
+        app.preferences.popoverClosing = .onlyByHand
+        #expect(!app.coordinator.closesPanelOnClickAway)
+        await app.finish()
+    }
+
+    @Test func pullingThePopoverOffMakesItAWindowUntilItCloses() async throws {
+        let app = await TestApp { $0.presentation = .popover; $0.popoverClosing = .clickAway; $0.micCheck = true; $0.snapCountdown = true }
+        app.coordinator.open()
+        #expect(await app.until { app.coordinator.camera.state == .running && app.coordinator.window?.isVisible == true })
+        app.coordinator.takeSnap()
+        let old = try #require(app.coordinator.window)
+        let pointer = NSPoint(x: old.frame.midX, y: old.frame.midY - 40)
+        #expect(app.coordinator.pullOff(at: pointer) != nil)
+        #expect(app.coordinator.window?.frame.insetBy(dx: 20, dy: 20).contains(pointer) == true, "it stays under the pointer")
+        #expect(app.coordinator.home == .window && app.coordinator.camera.state == .running && app.coordinator.mic.state != .off)
+        #expect(app.coordinator.countdown != nil, "a countdown goes on")
+        #expect(app.coordinator.closesPanelOnClickAway == false)
+        #expect(await app.until { !old.isVisible })
+        #expect(await app.until { (app.coordinator.camera.pictureLayer.superlayer?.delegate as? NSView)?.window === app.coordinator.window })
+
+        app.preferences.borderWidth = 4 // any other setting must not put it back
+        await app.settle(0.7)
+        #expect(app.coordinator.home == .window && app.coordinator.window?.isVisible == true)
+
+        app.coordinator.close()
+        #expect(await app.until { app.isFullyOff })
+        app.coordinator.open()
+        #expect(app.coordinator.home == .popover && !app.coordinator.isPulledOff)
+        await app.finish()
+    }
+
+    @Test func choosingAWindowWhilePulledOffKeepsIt() async {
+        let app = await TestApp { $0.presentation = .popover; $0.closeOnClickAway = true }
+        app.coordinator.open()
+        #expect(await app.until { app.coordinator.window?.isVisible == true })
+        app.coordinator.pullOff(at: NSPoint(x: 500, y: 500))
+        app.preferences.presentation = .window
+        await app.settle(0.7)
+        #expect(app.coordinator.home == .window && !app.coordinator.isPulledOff && app.coordinator.closesPanelOnClickAway)
+        app.preferences.presentation = .popover
+        #expect(await app.until { app.coordinator.home == .popover })
+        await app.finish()
+    }
+
+    @Test func aPopoverThatCannotBeShownOpensAsAWindow() async {
+        let app = await TestApp { $0.presentation = .popover }
+        let hidden = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 40, height: 20), styleMask: .borderless, backing: .buffered, defer: false)
+        hidden.isReleasedWhenClosed = false
+        app.coordinator.open(from: hidden.contentView)
+        #expect(await app.until { app.coordinator.window?.isVisible == true && app.coordinator.camera.state == .running })
+        #expect(app.coordinator.home == .window)
+        app.coordinator.close()
+        #expect(await app.until { app.isFullyOff })
+        await app.finish()
+    }
+
+    @Test(.enabled("needs a display with a notch") { await MainActor.run { NotchTrigger.isAvailable } })
+    func hidingTheAppKeepsTheNotchWorking() async {
+        let app = await TestApp()
+        app.delegate.notch.update(enabled: true)
+        NSApp.hide(nil)
+        await app.settle(0.4)
+        #expect(app.delegate.notch.anchor?.window?.isVisible == true)
+        NSApp.unhideWithoutActivation()
+        await app.finish()
+    }
+
+    @Test func aShortcutHeldBySomeoneElseIsRefusedUntilItIsFree() async {
+        let app = await TestApp()
+        let modifiers = UInt32(controlKey | optionKey | shiftKey)
+        var other: EventHotKeyRef?
+        RegisterEventHotKey(79, modifiers, EventHotKeyID(signature: 1, id: 9), GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &other)
+        let shortcut = Shortcut(keyCode: 79 /* F18 */, modifiers: [.control, .option, .shift], characters: "")
+        #expect(!HotKey.shared.register(shortcut))
+        UnregisterEventHotKey(other)
+        #expect(HotKey.shared.register(shortcut), "asking again works once it is free")
+        await app.finish()
+    }
+
+    @Test func everySettingsPageFitsASmallScreen() async {
+        let app = await TestApp()
+        let analytics = Analytics(preferences: app.preferences, key: "A-EU-1234567890") { _ in } // with the usage question, the taller case
+        let window = SettingsWindow(coordinator: app.coordinator, status: app.delegate.status, analytics: analytics, updater: app.delegate.updater)
+        for pane in SettingsPane.allCases {
+            window.show(pane, avoiding: nil)
+            await app.settle(0.1)
+            #expect(window.frame.height > 150 && window.frame.height <= 800, "\(pane): \(window.frame.height)") // a 13-inch MacBook Air has about 800
+        }
+        window.close()
+        await app.finish()
+    }
+
+    @Test func hidingTheIconNeedsAnotherWayIn() async {
+        let app = await TestApp { $0.hideMenuBarIcon = true; $0.notchTrigger = false }
+        #expect(app.delegate.statusItem.isVisible)
+        app.preferences.shortcut = Shortcut(keyCode: 105, modifiers: [.control, .option, .shift, .command], characters: nil) // F13
+        #expect(await app.until { !app.delegate.statusItem.isVisible })
+        app.preferences.shortcut = nil
+        #expect(await app.until { app.delegate.statusItem.isVisible })
+        await app.finish()
+    }
+
+    /// Every pair of these settings meets at least once, opened, used and closed.
+    @Test func pairsOfFeaturesWorkTogether() async throws {
+        let homes = Presentation.allCases, shapes = MirrorShape.allCases, aspects = WindowAspect.allCases
+        for n in 0..<32 {
+            let zoom = [1.0, 2.5, 4][n % 3], mirrored = n % 2 == 0, readable = (n / 2) % 2 == 0
+            let app = await TestApp {
+                $0.presentation = homes[n % 4 == 3 ? 0 : 1]
+                $0.shape = shapes[n % 8]
+                $0.aspect = aspects[(n + n / 8) % 6]
+                $0.placement = ScreenSpot.allCases[(n * 3) % 10]
+                $0.geometry = FeedGeometry(mirrored: mirrored, zoom: zoom, pan: CGPoint(x: 0.6, y: -0.4))
+                $0.micCheck = (n / 4) % 2 == 0
+                $0.micOnHoverOnly = n % 5 == 0
+                $0.alwaysOnTop = n % 3 != 0
+                $0.borderWidth = Double(n % 4) * 3
+                $0.snapFrame = n % 3 == 0 ? .instant : .plain
+                $0.snapDate = n % 5 != 0
+                $0.snapReadable = readable
+                $0.snapAutoSave = true
+            }
+            app.coordinator.open()
+            app.coordinator.showsReactions = n % 2 == 1
+            await app.settle(0.05)
+            let window = try #require(app.coordinator.window)
+            let content = try #require(window.contentView?.bounds.size)
+            #expect(window.isVisible)
+            #expect((app.coordinator.mic.state == .running) == app.preferences.micCheck)
+            app.coordinator.takeSnap()
+            #expect(await app.until { app.savedFiles.count == 1 }, "combination \(n)")
+
+            // The saved photo must be exactly what the mirror showed, flipped back if asked.
+            var shown = app.preferences.geometry
+            if readable, mirrored { shown = shown.flipped }
+            let photo = try #require(shown.render(DemoPicture.image, aspectRatio: content.width / content.height))
+            let expected = SnapRenderer.layout(photo: CGSize(width: photo.width, height: photo.height), frame: app.preferences.snapFrame).canvas
+            if let file = app.savedFiles.first { #expect(size(of: file) == expected, "combination \(n)") }
+
+            app.coordinator.close()
+            #expect(await app.until { app.isFullyOff }, "combination \(n)")
+            await app.finish()
+        }
+    }
+}
+
+// Inside AppTests, so that they take turns: the settings are shared.
+extension AppTests { @MainActor struct AnalyticsTests {
+    private final class Outbox { var requests: [URLRequest] = [] }
+
+    private func make(key: String = "A-EU-1234567890", day: @escaping () -> Date = Date.init) -> (Analytics, Preferences, Outbox) {
+        useEmptySettings()
+        let preferences = Preferences(), outbox = Outbox()
+        return (Analytics(preferences: preferences, key: key, now: day) { outbox.requests.append($0) }, preferences, outbox)
+    }
+
+    private func events(_ outbox: Outbox) throws -> [[String: Any]] {
+        try outbox.requests.flatMap { try #require(JSONSerialization.jsonObject(with: $0.httpBody!) as? [[String: Any]]) }
+    }
+
+    @Test func sendsNothingUntilAsked() {
+        let (analytics, preferences, outbox) = make()
+        analytics.started()
+        analytics.count(.opened)
+        #expect(outbox.requests.isEmpty && preferences.usage == nil)
+        analytics.setSharing(false)
+        analytics.count(.opened)
+        #expect(outbox.requests.isEmpty && preferences.usage == nil)
+    }
+
+    @Test(arguments: ["", "nonsense", "A-XX-1", "A-EU-"])
+    func sendsNothingWithoutAWorkingKey(key: String) {
+        let (analytics, _, outbox) = make(key: key)
+        #expect(!analytics.isAvailable)
+        analytics.setSharing(true)
+        analytics.started()
+        analytics.count(.opened)
+        #expect(outbox.requests.isEmpty)
+    }
+
+    @Test func countsADayAndReportsItOnTheNext() throws {
+        var now = Date(timeIntervalSince1970: 1_790_000_000)
+        let (analytics, preferences, outbox) = make { now }
+        analytics.setSharing(true)
+        analytics.setSharing(false)
+        analytics.setSharing(true)
+        #expect(try events(outbox).map { $0["eventName"] as? String } == ["first_use"]) // once per person, not per change of mind
+        analytics.count(.opened)
+        analytics.count(.opened)
+        analytics.count(.snapped)
+        #expect(outbox.requests.count == 1)
+        now += 86_400
+        analytics.count(.opened)
+        let day = try #require(try events(outbox).last)
+        #expect(day["eventName"] as? String == "daily_use")
+        let props = try #require(day["props"] as? [String: Any])
+        #expect(props["opened"] as? Int == 2 && props["snaps"] as? Int == 1 && props["reactions"] as? Int == 0)
+        #expect(preferences.usage?.opened == 1)
+        analytics.setSharing(false)
+        #expect(preferences.usage == nil)
+    }
+
+    @Test func sendsOnlyWhatItSays() throws {
+        let (analytics, _, outbox) = make()
+        analytics.setSharing(true)
+        analytics.started()
+        #expect(outbox.requests.allSatisfy { $0.url?.absoluteString == "https://eu.aptabase.com/api/v0/events" && $0.httpMethod == "POST" })
+        let known: Set = ["timestamp", "sessionId", "eventName", "systemProps", "props"]
+        let system: Set = ["osName", "osVersion", "locale", "appVersion", "deviceModel", "isDebug", "sdkVersion"]
+        let personal = [NSUserName(), NSFullUserName(), Host.current().localizedName ?? "?"].filter { $0.count > 2 }
+        for event in try events(outbox) {
+            #expect(Set(event.keys) == known)
+            #expect(Set((event["systemProps"] as? [String: Any] ?? [:]).keys) == system)
+        }
+        for request in outbox.requests {
+            let text = String(decoding: request.httpBody!, as: UTF8.self) + "\(request.allHTTPHeaderFields ?? [:])"
+            #expect(personal.allSatisfy { !text.contains($0) })
+        }
+        #expect(analytics.example.contains("daily_use"))
+    }
+}}

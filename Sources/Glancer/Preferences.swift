@@ -1,0 +1,177 @@
+import Combine
+import Foundation
+import GlancerCore
+
+/// Where settings live. `GLANCER_DEFAULTS=<name>` keeps development and tests away from the real ones.
+enum SettingsStore {
+    nonisolated(unsafe) static var defaults: UserDefaults = ProcessInfo.processInfo.environment["GLANCER_DEFAULTS"]
+        .flatMap(UserDefaults.init(suiteName:)) ?? .standard
+}
+
+/// A setting that saves itself. Declared on `Preferences` with its default value.
+@propertyWrapper
+struct Stored<Value: Codable> {
+    private let key: String
+    private var value: Value
+
+    init(wrappedValue: Value, _ key: String) {
+        self.key = key
+        if let data = SettingsStore.defaults.string(forKey: key)?.data(using: .utf8),
+           let saved = try? JSONDecoder().decode(Value.self, from: data) {
+            value = saved
+        } else {
+            value = wrappedValue
+        }
+    }
+
+    @available(*, unavailable, message: "Only usable inside Preferences")
+    var wrappedValue: Value { get { fatalError() } set { fatalError() } }
+
+    static subscript(
+        _enclosingInstance owner: Preferences,
+        wrapped _: ReferenceWritableKeyPath<Preferences, Value>,
+        storage storage: ReferenceWritableKeyPath<Preferences, Stored<Value>>
+    ) -> Value {
+        get { owner[keyPath: storage].value }
+        set {
+            owner.objectWillChange.send()
+            owner[keyPath: storage].value = newValue
+            if let data = try? JSONEncoder().encode(newValue) {
+                SettingsStore.defaults.set(String(decoding: data, as: UTF8.self), forKey: owner[keyPath: storage].key)
+            }
+            owner.didChange.send()
+        }
+    }
+}
+
+enum Presentation: String, CaseIterable, Codable, Identifiable {
+    case popover, window
+    var id: String { rawValue }
+    var title: String { self == .popover ? "Under the menu bar icon" : "Floating window" }
+}
+
+enum PopoverSize: String, CaseIterable, Codable, Identifiable {
+    case small, medium, large
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var width: CGFloat {
+        switch self {
+        case .small: 260
+        case .medium: 360
+        case .large: 520
+        }
+    }
+}
+
+enum PopoverClosing: String, CaseIterable, Codable, Identifiable {
+    case clickAway, onlyByHand
+    var id: String { rawValue }
+    var title: String { self == .clickAway ? "I click somewhere else" : "I close it myself" }
+}
+
+/// Which display the floating window opens on.
+enum DisplayChoice: Codable, Hashable {
+    case withPointer, withMenuBar
+    case display(uuid: String)
+}
+
+final class Preferences: ObservableObject {
+    static let shared = Preferences()
+
+    /// Fires after a value has changed. (`objectWillChange` fires before.)
+    let didChange = PassthroughSubject<Void, Never>()
+
+    // General
+    @Stored("welcomed") var welcomed = false
+    @Stored("presentation") var presentation = Presentation.popover
+    @Stored("shortcut") var shortcut: Shortcut? = nil
+    @Stored("notchTrigger") var notchTrigger = true
+    @Stored("hideMenuBarIcon") var hideMenuBarIcon = false
+    @Stored("showInDock") var showInDock = false
+
+    // Camera
+    @Stored("cameraID") var cameraID: String? = nil
+    @Stored("mirrored") var mirrored = true
+    @Stored("zoom") var zoom = 1.0
+    @Stored("panX") var panX = 0.0
+    @Stored("panY") var panY = 0.0
+    @Stored("centerStage") var centerStage = false
+
+    // Popover
+    @Stored("popoverSize") var popoverSize = PopoverSize.medium
+    @Stored("popoverClosing") var popoverClosing = PopoverClosing.clickAway
+    @Stored("popoverFillsArrow") var popoverFillsArrow = true
+
+    // Floating window
+    @Stored("shape") var shape = MirrorShape.rectangle
+    @Stored("cornerRadius") var cornerRadius = 0.2
+    @Stored("aspect") var aspect = WindowAspect.wide
+    @Stored("windowArea") var windowArea = 82_944.0 // 384 × 216
+    @Stored("freeRatio") var freeRatio = 16.0 / 9
+    @Stored("borderWidth") var borderWidth = 0.0
+    @Stored("borderColor") var borderColor = RGBA(hex: 0xFFFFFF)
+    @Stored("windowShadow") var windowShadow = true
+    @Stored("placement") var placement = ScreenSpot.topCenter
+    @Stored("lastOriginX") var lastOriginX: Double? = nil
+    @Stored("lastOriginY") var lastOriginY: Double? = nil
+    @Stored("display") var display = DisplayChoice.withPointer
+    @Stored("alwaysOnTop") var alwaysOnTop = true
+    @Stored("closeOnClickAway") var closeOnClickAway = false
+
+    // Microphone
+    @Stored("micCheck") var micCheck = false
+    @Stored("micOnHoverOnly") var micOnHoverOnly = false
+    @Stored("microphoneID") var microphoneID: String? = nil
+
+    // Snaps
+    @Stored("snapsEnabled") var snapsEnabled = true
+    @Stored("snapCountdown") var snapCountdown = false
+    @Stored("snapAutoSave") var snapAutoSave = false
+    @Stored("snapFrame") var snapFrame = SnapFrame.instant
+    @Stored("snapDate") var snapDate = true
+    @Stored("snapReadable") var snapReadable = false
+    @Stored("snapFolder") var snapFolder: String? = nil
+
+    // Reactions
+    @Stored("reactionsEnabled") var reactionsEnabled = true
+
+    // Analytics. nil means the question hasn't been answered, which counts as no.
+    @Stored("shareUsage") var shareUsage: Bool? = nil
+    @Stored("countedFirstUse") var countedFirstUse = false
+    @Stored("usage") var usage: Usage? = nil
+
+    // Updates
+    @Stored("looksForUpdates") var looksForUpdates = true
+    @Stored("lastUpdateCheck") var lastUpdateCheck: Date? = nil
+    @Stored("dismissedUpdate") var dismissedUpdate: String? = nil
+
+    // Icons
+    @Stored("appIcon") var appIcon = AppIcon.standard
+    @Stored("menuBarIcon") var menuBarIcon = MenuBarIcon.frame
+
+    var geometry: FeedGeometry {
+        get { FeedGeometry(mirrored: mirrored, zoom: zoom, pan: CGPoint(x: panX, y: panY)) }
+        set {
+            mirrored = newValue.mirrored
+            zoom = newValue.zoom
+            panX = newValue.pan.x
+            panY = newValue.pan.y
+        }
+    }
+
+    /// The mirror's size, in whichever home it opens.
+    var mirrorSize: CGSize { size(in: presentation) }
+
+    func size(in home: Presentation) -> CGSize {
+        switch home {
+        case .popover: CGSize(width: popoverSize.width, height: (popoverSize.width * 9 / 16).rounded())
+        case .window: aspect.size(area: windowArea, shape: shape, freeRatio: freeRatio)
+        }
+    }
+
+    var snapFolderURL: URL {
+        if let snapFolder { return URL(fileURLWithPath: snapFolder, isDirectory: true) }
+        return FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Glancer Snaps", isDirectory: true)
+    }
+}
