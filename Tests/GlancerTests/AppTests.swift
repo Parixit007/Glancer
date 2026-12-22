@@ -31,9 +31,23 @@ final class TestApp {
         delegate = AppDelegate(preferences: preferences)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         precondition(coordinator.camera.isDemo, "Tests must never use the camera")
-        // On a machine that has just started, the menu bar icon takes a moment to get its place.
-        _ = await until { self.coordinator.defaultAnchor() != nil }
+        await iconSettles()
         await settle()
+    }
+
+    /// A new menu bar icon moves around, partly off screen, before macOS gives it its place. Nobody can click it before that.
+    private func iconSettles() async {
+        var last = NSRect.zero, calm = 0
+        _ = await until {
+            guard let window = delegate.statusItem.button?.window, window.isVisible, let screen = window.screen,
+                  abs(window.frame.maxY - screen.frame.maxY) < 12, window.frame == last else {
+                last = delegate.statusItem.button?.window?.frame ?? .zero
+                calm = 0
+                return false
+            }
+            calm += 1
+            return calm >= 5
+        }
     }
 
     /// Lets the app react to what just happened.
