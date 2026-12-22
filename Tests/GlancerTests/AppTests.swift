@@ -31,6 +31,8 @@ final class TestApp {
         delegate = AppDelegate(preferences: preferences)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         precondition(coordinator.camera.isDemo, "Tests must never use the camera")
+        // On a machine that has just started, the menu bar icon takes a moment to get its place.
+        _ = await until { self.coordinator.defaultAnchor() != nil }
         await settle()
     }
 
@@ -99,9 +101,8 @@ struct AppTests {
                 app.preferences.shape = shape
                 app.preferences.aspect = aspect
                 await app.settle(0.04)
-                let frame = app.coordinator.window!.frame
-                let ratio = shape.isSquare ? 1 : aspect.ratio ?? app.preferences.freeRatio
-                #expect(abs(frame.width / frame.height - ratio) < 0.02, "\(shape) \(aspect): \(frame.size)")
+                let ratio = shape.isSquare ? 1 : aspect.ratio ?? app.preferences.freeRatio, window = app.coordinator.window!
+                #expect(await app.until { abs(window.frame.width / window.frame.height - ratio) < 0.02 }, "\(shape) \(aspect): \(window.frame.size)")
             }
         }
         await app.finish()
@@ -423,7 +424,7 @@ struct AppTests {
 
     @Test func everySettingsPageFitsASmallScreen() async {
         let app = await TestApp()
-        let analytics = Analytics(preferences: app.preferences, key: "A-EU-1234567890") { _ in } // with the usage question, the taller case
+        let analytics = Analytics(preferences: app.preferences, key: "A-EU-1234567890", send: { _ in }) // with the usage question, the taller case
         let window = SettingsWindow(coordinator: app.coordinator, status: app.delegate.status, analytics: analytics, updater: app.delegate.updater)
         for pane in SettingsPane.allCases {
             window.show(pane, avoiding: nil)

@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: swift test --filter GlancerCoreTests
       # These open real windows, which can go wrong on a shared build machine, so they don't fail the check.
       - run: swift test --filter GlancerTests
@@ -22,7 +22,7 @@ jobs:
   package:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: scripts/package.sh
         env:
           BUILD_NUMBER: ${{ github.run_number }}
