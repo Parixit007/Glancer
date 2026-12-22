@@ -124,7 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The menu bar icon if it can be seen, or else the notch.
     private var visibleAnchor: NSView? {
-        if statusItem.isVisible, let button = statusItem.button, let window = button.window,
+        // Right after launch the icon exists before it is on screen, and a popover can't hang from it yet.
+        if statusItem.isVisible, let button = statusItem.button, let window = button.window, window.isVisible,
            let screen = window.screen, screen.frame.intersects(window.frame),
            NSScreen.screens.compactMap(NotchTrigger.notch).allSatisfy({ !$0.intersects(window.frame) }) {
             return button

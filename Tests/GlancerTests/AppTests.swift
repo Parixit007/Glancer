@@ -84,7 +84,8 @@ struct AppTests {
             #expect(app.isFullyOff)
             app.coordinator.toggle()
             await app.settle()
-            #expect(app.coordinator.home == home)
+            let icon = app.delegate.statusItem.button?.window
+            #expect(app.coordinator.home == home, "icon: visible \(icon?.isVisible as Any), frame \(icon?.frame as Any), screen \(icon?.screen?.frame as Any)")
             #expect(app.coordinator.window?.isVisible == true)
             #expect(app.coordinator.camera.state == .running)
             app.coordinator.toggle()
