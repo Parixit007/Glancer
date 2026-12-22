@@ -36,6 +36,8 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     /// The popover takes half a second to close, and the mirror counts as open until it has.
     private var isClosing = false
     private var reopensAfterClosing = false
+    /// macOS sometimes doesn't show a popover on the first try, for example right after launch.
+    private var isWaitingForPopover = false
     /// The popover was dragged off the menu bar, so for now the mirror is a window. The next time it is a popover again.
     private(set) var isPulledOff = false
     /// Who had the keyboard before the popover took it.
@@ -98,8 +100,13 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         cancelCountdown()
         switch home {
         case .popover:
-            isClosing = true
-            popover?.close() // finishes in popoverDidClose
+            if isWaitingForPopover {
+                popover?.delegate = nil
+                didClose() // a popover that never appeared doesn't say that it closed
+            } else {
+                isClosing = true
+                popover?.close() // finishes in popoverDidClose
+            }
         case .window:
             rememberOrigin()
             panel?.orderOut(nil)
@@ -110,7 +117,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     /// A popover vanishes with the thing it hangs from, without saying that it closed.
     func closeIfVanished() {
-        if home == .popover, !isClosing, window?.isVisible != true { close() }
+        if home == .popover, !isClosing, !isWaitingForPopover, window?.isVisible != true { close() }
     }
 
     private func didClose() {
@@ -120,6 +127,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         isPulledOff = false
         popover = nil
         isClosing = false
+        isWaitingForPopover = false
         showsReactions = false
         hasFocusedControl = false
         toast = nil
@@ -161,11 +169,21 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         home = .popover
         if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
         NSApp.activate(ignoringOtherApps: true)
+        show(popover, from: anchor, triesLeft: 12)
+    }
+
+    /// macOS reports nothing when it can't show a popover. After half a second the mirror opens as a window instead,
+    /// because the camera mustn't stay on with nothing to see.
+    private func show(_ popover: NSPopover, from anchor: NSView, triesLeft: Int) {
+        guard self.popover === popover else { return } // closed or pulled off in the meantime
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        isWaitingForPopover = !popover.isShown
         if popover.isShown {
-            controller.view.window?.makeKey()
+            popover.contentViewController?.view.window?.makeKey()
+        } else if triesLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in self?.show(popover, from: anchor, triesLeft: triesLeft - 1) }
         } else {
-            // macOS shows nothing, and reports nothing, if the anchor is hidden. The camera mustn't stay on for that.
+            isWaitingForPopover = false
             popover.delegate = nil
             self.popover = nil
             openPanel()

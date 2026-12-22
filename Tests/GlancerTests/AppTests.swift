@@ -83,7 +83,7 @@ struct AppTests {
             let app = await TestApp { $0.presentation = home }
             #expect(app.isFullyOff)
             app.coordinator.toggle()
-            await app.settle()
+            _ = await app.until { app.coordinator.window?.isVisible == true }
             let icon = app.delegate.statusItem.button?.window
             #expect(app.coordinator.home == home, "icon: visible \(icon?.isVisible as Any), frame \(icon?.frame as Any), screen \(icon?.screen?.frame as Any)")
             #expect(app.coordinator.window?.isVisible == true)
@@ -397,6 +397,24 @@ struct AppTests {
         #expect(app.coordinator.home == .window)
         app.coordinator.close()
         #expect(await app.until { app.isFullyOff })
+        await app.finish()
+    }
+
+    @Test func closingBeforeThePopoverAppearsTurnsEverythingOff() async {
+        let app = await TestApp { $0.presentation = .popover; $0.micCheck = true }
+        let hidden = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 40, height: 20), styleMask: .borderless, backing: .buffered, defer: false)
+        hidden.isReleasedWhenClosed = false
+        app.coordinator.open(from: hidden.contentView)
+        #expect(app.coordinator.isOpen)
+        app.preferences.borderWidth = 2 // a changed setting must not close it while it waits
+        await app.settle(0.1)
+        #expect(app.coordinator.isOpen)
+        app.coordinator.toggle()
+        #expect(app.isFullyOff)
+        await app.settle(0.8)
+        #expect(app.isFullyOff, "it must not appear afterwards")
+        app.coordinator.toggle()
+        #expect(await app.until { app.coordinator.home == .popover && app.coordinator.window?.isVisible == true })
         await app.finish()
     }
 
