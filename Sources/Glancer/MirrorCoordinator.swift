@@ -40,6 +40,8 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     private var isWaitingForPopover = false
     /// The popover was dragged off the menu bar, so for now the mirror is a window. The next time it is a popover again.
     private(set) var isPulledOff = false
+    /// The key that holds the picture still for as long as it is down.
+    private var freezingKey: UInt16?
     /// Who had the keyboard before the popover took it.
     private var previousApp: NSRunningApplication?
     /// Told by the mirror when a button in it has the keyboard, so Space can press that button.
@@ -50,6 +52,10 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         camera = CameraController(preferences: preferences, isDemo: isDemo)
         mic = MicMonitor(preferences: preferences, isDemo: isDemo)
         super.init()
+        // Without the keyboard, the mirror isn't told when the key that holds the picture still is released.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { if let self, let window = note.object as? NSWindow, window === self.window { self.thaw() } }
+        }
         // Never leave the camera on behind a dark, locked or someone else's screen.
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -98,6 +104,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     func close() {
         reopensAfterClosing = false
         cancelCountdown()
+        thaw()
         switch home {
         case .popover:
             if isWaitingForPopover {
@@ -356,6 +363,10 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             MainActor.assumeIsolated { self?.handleKey(event) ?? false } ? nil : event
         }) { monitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp, handler: { [weak self] event in
+            MainActor.assumeIsolated { if event.keyCode == self?.freezingKey { self?.thaw() } }
+            return event
+        }) { monitors.append(monitor) }
     }
 
     private func clickedElsewhere() {
@@ -387,7 +398,12 @@ final class MirrorCoordinator: NSObject, ObservableObject {
             return true
         default: break
         }
-        switch event.charactersIgnoringModifiers {
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "h":
+            if !event.isARepeat, countdown == nil {
+                freezingKey = event.keyCode
+                camera.freeze()
+            }
         case "f": preferences.geometry = preferences.geometry.flipped
         case "+", "=": setZoom(preferences.zoom + 0.25)
         case "-": setZoom(preferences.zoom - 0.25)
@@ -395,6 +411,11 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         default: return false
         }
         return true
+    }
+
+    private func thaw() {
+        freezingKey = nil
+        camera.thaw()
     }
 
     func setZoom(_ zoom: Double) {
@@ -416,7 +437,8 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     func takeSnap() {
         guard camera.state == .running, countdown == nil else { return }
-        guard preferences.snapCountdown else { return capture() }
+        // A frozen picture is what the person wants, so there is nothing to count down to.
+        guard preferences.snapCountdown, camera.still == nil else { return capture() }
         countdown = 3 // at once, so a second press in the same moment can't start another
         countdownTask = Task { [weak self] in
             for second in [3, 2, 1] {

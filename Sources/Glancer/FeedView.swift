@@ -5,6 +5,8 @@ import SwiftUI
 /// Shows the camera layer, flipped, zoomed and cut to shape.
 struct FeedView: NSViewRepresentable {
     let pictureLayer: CALayer
+    /// A frame to show instead of the live picture.
+    let still: CGImage?
     let isShowing: Bool
     let sourceSize: CGSize
     let geometry: FeedGeometry
@@ -24,7 +26,7 @@ struct FeedView: NSViewRepresentable {
         view.cornerRadius = cornerRadius
         view.onChange = onChange
         view.onPull = onPull
-        view.show(pictureLayer, visible: isShowing)
+        view.show(pictureLayer, still: still, visible: isShowing)
         view.needsLayout = true
     }
 }
@@ -39,6 +41,7 @@ final class FeedNSView: NSView {
     private var pullStart: NSPoint?
 
     private weak var picture: CALayer?
+    private let stillPicture = CALayer()
     private let outline = CAShapeLayer()
 
     override init(frame: NSRect) {
@@ -46,6 +49,10 @@ final class FeedNSView: NSView {
         wantsLayer = true
         layer?.backgroundColor = RGBA(hex: 0x17181C).cgColor
         layer?.masksToBounds = true
+        stillPicture.contentsGravity = .resize
+        stillPicture.zPosition = 1 // above the live picture, which keeps running underneath
+        stillPicture.isHidden = true
+        layer?.addSublayer(stillPicture)
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
@@ -67,13 +74,15 @@ final class FeedNSView: NSView {
         onPull()
     }
 
-    func show(_ layer: CALayer, visible: Bool) {
+    func show(_ layer: CALayer, still: CGImage?, visible: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // The one camera layer moves between the popover and the floating window.
         if visible, layer.superlayer !== self.layer { self.layer?.addSublayer(layer) }
         if visible || layer.superlayer === self.layer { layer.isHidden = !visible }
         picture = layer
+        stillPicture.contents = visible ? still : nil
+        stillPicture.isHidden = !visible || still == nil
         CATransaction.commit()
     }
 
@@ -84,10 +93,12 @@ final class FeedNSView: NSView {
         if let picture, picture.superlayer === layer {
             // FeedGeometry works y-down; this view's layer is y-up.
             let placed = geometry.layout(source: sourceSize, in: bounds.size)
-            picture.setAffineTransform(.identity)
-            picture.bounds = CGRect(origin: .zero, size: placed.size)
-            picture.position = CGPoint(x: placed.center.x, y: bounds.height - placed.center.y)
-            picture.setAffineTransform(geometry.flip)
+            for picture in [picture, stillPicture] {
+                picture.setAffineTransform(.identity)
+                picture.bounds = CGRect(origin: .zero, size: placed.size)
+                picture.position = CGPoint(x: placed.center.x, y: bounds.height - placed.center.y)
+                picture.setAffineTransform(geometry.flip)
+            }
         }
         if let shape {
             var toLayer = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)

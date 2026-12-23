@@ -605,8 +605,9 @@ private struct AboutPane: View {
             }
             Rule()
             Row("Keys") {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                    ForEach([("Space", "Take a Snap"), ("F", "Flip the picture"), ("+  −  0", "Zoom in, out, reset"), ("Esc", "Close")], id: \.0) { key, action in
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                    ForEach([("Space", "Take a Snap"), ("H", "Hold to freeze the picture"), ("F", "Flip the picture"),
+                             ("+  −  0", "Zoom in, out, reset"), ("Esc", "Close")], id: \.0) { key, action in
                         GridRow { Text(key).fontWeight(.medium); Text(action).foregroundStyle(.secondary) }
                     }
                 }
@@ -650,7 +651,7 @@ private struct ThankYou: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 34).padding(.top, 22).padding(.bottom, 28)
+        .padding(.horizontal, 34).padding(.top, 20).padding(.bottom, 20)
     }
 }
 

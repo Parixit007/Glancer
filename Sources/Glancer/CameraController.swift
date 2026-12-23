@@ -23,6 +23,8 @@ final class CameraController: NSObject, ObservableObject {
     @Published private(set) var supportsCenterStage = false
     @Published private(set) var reactions: [AVCaptureReactionType] = []
     @Published private(set) var canReact = false
+    /// The frame that is held still, shown on top of the live picture.
+    @Published private(set) var still: CGImage?
 
     /// The layer that shows the picture. Only one mirror is ever open, so one layer is enough.
     let pictureLayer: CALayer
@@ -47,6 +49,7 @@ final class CameraController: NSObject, ObservableObject {
     private let pending = OSAllocatedUnfairLock(uncheckedState: Pending())
 
     private var wanted = false
+    private var wantsStill = false
     private var appliedCenterStage = false
     private var device: AVCaptureDevice?
     private var deviceObservers: [NSKeyValueObservation] = []
@@ -108,6 +111,7 @@ final class CameraController: NSObject, ObservableObject {
     /// Shows what went wrong, with a button to try again.
     private func fail(_ reason: String) {
         guard wanted else { return }
+        thaw()
         state = .failed(reason)
         dropRequests()
     }
@@ -151,6 +155,7 @@ final class CameraController: NSObject, ObservableObject {
 
     func stop() {
         wanted = false
+        thaw()
         state = .off
         deviceObservers = []
         suspension = nil
@@ -173,6 +178,7 @@ final class CameraController: NSObject, ObservableObject {
 
     private func connect() {
         refreshCameras()
+        thaw() // another camera, or the same one starting again
         dropRequests()
         guard let device = preferredDevice() else {
             state = .noCamera
@@ -310,8 +316,23 @@ final class CameraController: NSObject, ObservableObject {
 
     // MARK: Stills
 
-    /// Hands back the next frame, unflipped and uncropped, or nil if the camera stops first.
+    /// Holds the picture still until `thaw()`.
+    func freeze() {
+        guard state == .running, !wantsStill else { return }
+        wantsStill = true
+        nextFrame { [weak self] frame in
+            if let self, self.wantsStill, self.still == nil { self.still = frame }
+        }
+    }
+
+    func thaw() {
+        wantsStill = false
+        if still != nil { still = nil }
+    }
+
+    /// Hands back the next frame, unflipped and uncropped, or nil if the camera stops first. While the picture is held still, it is that one.
     func nextFrame(_ completion: @escaping (CGImage?) -> Void) {
+        if let still { return completion(still) }
         if isDemo { return completion(DemoPicture.image) }
         guard state == .running else { return completion(nil) }
         pending.withLockUnchecked { $0.requests.append(completion) }

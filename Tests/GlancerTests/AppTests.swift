@@ -214,6 +214,79 @@ struct AppTests {
         await app.finish()
     }
 
+    /// Sends a key to the mirror, the way macOS does.
+    private func key(_ letter: String, code: UInt16, _ type: NSEvent.EventType, to app: TestApp, repeats: Bool = false) {
+        guard let window = app.coordinator.window, let event = NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: repeats, keyCode: code) else { return }
+        NSApp.sendEvent(event)
+    }
+
+    @Test(arguments: Presentation.allCases) func holdingHFreezesThePicture(home: Presentation) async throws {
+        let app = await TestApp { $0.presentation = home; $0.micCheck = true }
+        app.coordinator.open()
+        #expect(await app.until { app.coordinator.camera.state == .running && app.coordinator.window?.isVisible == true })
+        let camera = app.coordinator.camera
+        #expect(camera.still == nil)
+        key("h", code: 4, .keyDown, to: app)
+        let still = try #require(camera.still)
+        for _ in 0..<3 { key("h", code: 4, .keyDown, to: app, repeats: true) }
+        #expect(camera.still === still, "holding the key keeps the same picture")
+        await app.settle()
+        // Shown on top of the live picture, in the same place and flipped the same way.
+        let live = camera.pictureLayer, shown = try #require(live.superlayer?.sublayers?.first { $0 !== live && $0.contents != nil })
+        #expect(!shown.isHidden && shown.zPosition > live.zPosition && shown.frame == live.frame)
+        #expect(CATransform3DEqualToTransform(shown.transform, live.transform))
+
+        // Looking closer still works.
+        key("+", code: 24, .keyDown, to: app)
+        await app.settle()
+        #expect(app.preferences.zoom == 1.25 && camera.still === still && shown.frame == live.frame)
+
+        key("j", code: 38, .keyUp, to: app)
+        #expect(camera.still != nil, "another key doesn't matter")
+        key("h", code: 4, .keyUp, to: app)
+        await app.settle()
+        #expect(camera.still == nil && shown.isHidden)
+        await app.finish()
+    }
+
+    @Test func aSnapOfAFrozenPictureIsTakenAtOnce() async {
+        let app = await TestApp { $0.presentation = .window; $0.snapCountdown = true; $0.snapAutoSave = true }
+        app.coordinator.open()
+        _ = await app.until { app.coordinator.camera.state == .running }
+        key("h", code: 4, .keyDown, to: app)
+        app.coordinator.takeSnap()
+        #expect(app.coordinator.countdown == nil && app.coordinator.camera.still != nil)
+        #expect(await app.until(0.8) { app.savedFiles.count == 1 })
+        key("h", code: 4, .keyUp, to: app)
+        app.coordinator.takeSnap()
+        #expect(app.coordinator.countdown == 3, "the countdown is back afterwards")
+        key("h", code: 4, .keyDown, to: app)
+        #expect(app.coordinator.camera.still == nil, "a countdown shows the live picture")
+        await app.finish()
+    }
+
+    @Test func nothingStaysFrozen() async {
+        let app = await TestApp { $0.presentation = .window }
+        let camera = app.coordinator.camera
+        app.coordinator.open()
+        _ = await app.until { camera.state == .running }
+        key("h", code: 4, .keyDown, to: app)
+        #expect(camera.still != nil)
+        // The key is released in another window, so the mirror never hears of it.
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: app.coordinator.window)
+        #expect(camera.still == nil)
+        key("h", code: 4, .keyDown, to: app)
+        #expect(camera.still != nil)
+        app.coordinator.close()
+        #expect(camera.still == nil && app.isFullyOff)
+        app.coordinator.open()
+        await app.settle()
+        #expect(camera.still == nil)
+        await app.finish()
+    }
+
     @Test func undoCoversDrawing() async {
         let app = await TestApp()
         let model = app.delegate.snapEditors.open(DemoPicture.image, preferences: app.preferences, avoiding: nil)

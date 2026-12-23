@@ -32,7 +32,7 @@ struct MirrorView: View {
             let compact = hasProblem || size.width < (hasStraightSides ? 236 : 290)
             let grip = outline.shape.handle(in: CGRect(origin: .zero, size: size), cornerRadius: outline.cornerRadius, inset: 14)
             ZStack {
-                FeedView(pictureLayer: camera.pictureLayer, isShowing: camera.state == .running && coordinator.home == home,
+                FeedView(pictureLayer: camera.pictureLayer, still: camera.still, isShowing: camera.state == .running && coordinator.home == home,
                          sourceSize: camera.sourceSize, geometry: preferences.geometry,
                          shape: shape, cornerRadius: preferences.cornerRadius,
                          onChange: { preferences.geometry = $0 }, onPull: { coordinator.pullOffAndDrag() })
@@ -134,7 +134,11 @@ struct MirrorView: View {
     }
 
     @ViewBuilder private func messages(_ size: CGSize) -> some View {
-        if preferences.micCheck, !hasProblem, showsControls || !preferences.micOnHoverOnly {
+        if camera.still != nil {
+            // Instead of the mic meter: this is a moment for looking closely.
+            Label("Frozen", systemImage: "pause.fill").font(.caption.weight(.medium))
+                .padding(.horizontal, 10).padding(.vertical, 5).floatingSurface()
+        } else if preferences.micCheck, !hasProblem, showsControls || !preferences.micOnHoverOnly {
             MicMeter(mic: coordinator.mic, compact: size.width < (hasStraightSides ? 200 : 250))
         }
         if let toast = coordinator.toast {

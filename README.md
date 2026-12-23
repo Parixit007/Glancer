@@ -18,7 +18,7 @@ Every feature is included. There is no paid tier and no account.
 - **One click to look.** Open it from the menu bar, a keyboard shortcut, or by clicking the notch.
 - **Popover or floating window,** in the size you like. Drag the popover off the menu bar and it becomes a window. The window stays on top, over full-screen apps too, and opens in the spot and on the display you pick.
 - **Shapes.** Rectangle with adjustable corners, circle, pill, arch, hexagon, flower, heart and star, with an optional border.
-- **Picture controls.** Mirror, zoom up to 4×, and choose which part to show. Center Stage on cameras that have it.
+- **Picture controls.** Mirror, zoom up to 4×, choose which part to show, and freeze the picture to look closely. Center Stage on cameras that have it.
 - **Mic check.** Tells you whether your microphone is picking you up.
 - **Snaps.** Take a photo, draw on it, add the date or a caption, then save, copy or share it, also to Photos.
 - **Reactions.** Buttons for macOS reactions such as balloons, confetti and hearts.
@@ -26,7 +26,7 @@ Every feature is included. There is no paid tier and no account.
 
 <img src="docs/icons.png" width="720" alt="Glancer's ten app icons">
 
-While the mirror is in front: <kbd>Space</kbd> takes a Snap, <kbd>F</kbd> flips, <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom, <kbd>Esc</kbd> closes.
+While the mirror is in front: <kbd>Space</kbd> takes a Snap, holding <kbd>H</kbd> freezes the picture, <kbd>F</kbd> flips, <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom, <kbd>Esc</kbd> closes.
 
 ## Install
 
