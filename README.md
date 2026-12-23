@@ -64,7 +64,7 @@ Glancer asks for two permissions: the camera, and the microphone if you use mic 
 
 **Usage counts are off unless you turn them on.** If you do, Glancer sends [Aptabase](https://aptabase.com) that it was started, and once a day how often you opened the mirror, took a Snap and used a reaction, whether you use the popover or the window, its shape, and whether mic check is on. With that go the versions of Glancer and macOS, your language, and whether your Mac has Apple silicon. There is no ID for you or your Mac. Settings shows exactly what is sent. Aptabase sees your internet address when the counts arrive, as every website does, and uses it to work out your country and region.
 
-Counting needs an Aptabase key. Version 1.0.0 has none, and neither do copies you build yourself, so they don't ask and don't send counts.
+Counting needs an Aptabase key. The released versions have none so far, and neither do copies you build yourself, so they don't ask and don't send counts.
 
 **Looking for updates** means asking GitHub for the newest version, once a day. GitHub sees your internet address, as every website does. Glancer sends nothing else about you or your Mac.
 
