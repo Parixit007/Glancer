@@ -2,7 +2,7 @@ import AppKit
 
 /// The picture in the menu bar.
 enum MenuBarIcon: String, CaseIterable, Codable, Identifiable {
-    case frame, halo, dawn, wink
+    case frame, shutter, halo, dawn, wink
     case eye, webcam, camera, video, person, glasses, mustache, sparkles
 
     var id: String { rawValue }
@@ -11,6 +11,7 @@ enum MenuBarIcon: String, CaseIterable, Codable, Identifiable {
     private var symbol: String? {
         switch self {
         case .frame, .halo, .dawn, .wink: nil
+        case .shutter: "camera.aperture"
         case .eye: "eye"
         case .webcam: "web.camera"
         case .camera: "camera"

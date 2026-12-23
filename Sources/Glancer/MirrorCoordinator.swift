@@ -154,14 +154,18 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     // MARK: Popover
 
-    private var popoverSize: NSSize { preferences.size(in: .popover) }
+    /// The chosen size, or as much of it as fits on the screen.
+    private func popoverSize(on screen: NSScreen?) -> NSSize {
+        let size = ScreenSpot.fit(preferences.size(in: .popover), in: largestSize(on: screen ?? targetScreen))
+        return NSSize(width: size.width.rounded(), height: size.height.rounded())
+    }
 
     private func openPopover(from anchor: NSView) {
         let popover = NSPopover()
         let controller = NSHostingController(rootView: MirrorView(coordinator: self, home: .popover))
         controller.sizingOptions = []
         popover.contentViewController = controller
-        popover.contentSize = popoverSize
+        popover.contentSize = popoverSize(on: anchor.window?.screen)
         popover.behavior = .applicationDefined // closing is handled by the click monitors
         popover.hasFullSizeContent = preferences.popoverFillsArrow
         popover.delegate = self
@@ -316,7 +320,8 @@ final class MirrorCoordinator: NSObject, ObservableObject {
             return
         }
         if home == .popover, let popover {
-            if popover.contentSize != popoverSize { popover.contentSize = popoverSize }
+            let size = popoverSize(on: window?.screen)
+            if popover.contentSize != size { popover.contentSize = size }
             if popover.hasFullSizeContent != preferences.popoverFillsArrow { popover.hasFullSizeContent = preferences.popoverFillsArrow }
         }
         if home == .window, let panel, !panel.inLiveResize {

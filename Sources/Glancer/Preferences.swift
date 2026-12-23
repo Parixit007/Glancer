@@ -51,16 +51,20 @@ enum Presentation: String, CaseIterable, Codable, Identifiable {
 }
 
 enum PopoverSize: String, CaseIterable, Codable, Identifiable {
-    case small, medium, large
+    case small, medium, large, custom
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
-    var width: CGFloat {
+    /// nil for a width that the person chose.
+    var width: Double? {
         switch self {
-        case .small: 260
-        case .medium: 360
-        case .large: 520
+        case .small: 360
+        case .medium: 520
+        case .large: 720
+        case .custom: nil
         }
     }
+
+    static let customWidths = 240.0...1200
 }
 
 enum PopoverClosing: String, CaseIterable, Codable, Identifiable {
@@ -99,6 +103,7 @@ final class Preferences: ObservableObject {
 
     // Popover
     @Stored("popoverSize") var popoverSize = PopoverSize.medium
+    @Stored("popoverCustomWidth") var popoverCustomWidth: Double? = nil
     @Stored("popoverClosing") var popoverClosing = PopoverClosing.clickAway
     @Stored("popoverFillsArrow") var popoverFillsArrow = true
 
@@ -106,7 +111,7 @@ final class Preferences: ObservableObject {
     @Stored("shape") var shape = MirrorShape.rectangle
     @Stored("cornerRadius") var cornerRadius = 0.2
     @Stored("aspect") var aspect = WindowAspect.wide
-    @Stored("windowArea") var windowArea = 82_944.0 // 384 × 216
+    @Stored("windowArea") var windowArea = 152_100.0 // 520 × 292, like the medium popover
     @Stored("freeRatio") var freeRatio = 16.0 / 9
     @Stored("borderWidth") var borderWidth = 0.0
     @Stored("borderColor") var borderColor = RGBA(hex: 0xFFFFFF)
@@ -159,12 +164,23 @@ final class Preferences: ObservableObject {
         }
     }
 
+    var popoverWidth: Double {
+        let range = PopoverSize.customWidths
+        return (popoverSize.width ?? min(max(popoverCustomWidth ?? 620, range.lowerBound), range.upperBound)).rounded()
+    }
+
+    /// The first time someone chooses a custom size, it starts from the size they had.
+    func choose(_ size: PopoverSize) {
+        if size == .custom, popoverCustomWidth == nil { popoverCustomWidth = popoverWidth }
+        popoverSize = size
+    }
+
     /// The mirror's size, in whichever home it opens.
     var mirrorSize: CGSize { size(in: presentation) }
 
     func size(in home: Presentation) -> CGSize {
         switch home {
-        case .popover: CGSize(width: popoverSize.width, height: (popoverSize.width * 9 / 16).rounded())
+        case .popover: CGSize(width: popoverWidth, height: (popoverWidth * 9 / 16).rounded())
         case .window: aspect.size(area: windowArea, shape: shape, freeRatio: freeRatio)
         }
     }

@@ -153,8 +153,18 @@ private struct MirrorPane: View {
     private var popover: some View {
         Page {
             Row("Size") {
-                Picker("Size", selection: $preferences.popoverSize) { ForEach(PopoverSize.allCases) { Text($0.title).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Picker("Size", selection: Binding(get: { preferences.popoverSize }, set: { preferences.choose($0) })) {
+                    ForEach(PopoverSize.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                if preferences.popoverSize == .custom {
+                    let size = preferences.size(in: .popover)
+                    HStack(spacing: 10) {
+                        Slider(value: Binding(get: { preferences.popoverWidth }, set: { preferences.popoverCustomWidth = $0.rounded() }), in: PopoverSize.customWidths) { Text("Custom size") }
+                            .labelsHidden().frame(width: 220)
+                        Text("\(Int(size.width)) × \(Int(size.height))").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
                 Toggle("Let the picture fill the arrow", isOn: $preferences.popoverFillsArrow)
             }
             Row("Close it when") {
@@ -241,7 +251,7 @@ private struct DeskPreview: View {
         let scale = desk.width / max(NSScreen.main?.frame.width ?? 1440, 1) * 1.25
         let size = isWindow
             ? preferences.aspect.size(area: preferences.windowArea, shape: preferences.shape, freeRatio: preferences.freeRatio)
-            : CGSize(width: preferences.popoverSize.width, height: preferences.popoverSize.width * 9 / 16)
+            : preferences.size(in: .popover)
         return ScreenSpot.fit(CGSize(width: size.width * scale, height: size.height * scale), in: CGSize(width: 250, height: 176))
     }
 
@@ -253,8 +263,9 @@ private struct DeskPreview: View {
     }
 
     var body: some View {
-        let size = mirrorSize
-        let home = isWindow ? frame(preferences.placement) : CGRect(x: desk.width - 74 - size.width / 2, y: menuBar + 6, width: size.width, height: size.height)
+        let size = mirrorSize, icon = desk.width - 74
+        // Like the real one, a wide popover moves aside to stay on the screen, but its arrow stays at the icon.
+        let home = isWindow ? frame(preferences.placement) : CGRect(x: min(icon - size.width / 2, desk.width - 7 - size.width), y: menuBar + 6, width: size.width, height: size.height)
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [Color(red: 0.33, green: 0.45, blue: 0.86), Color(red: 0.62, green: 0.50, blue: 0.85), Color(red: 0.96, green: 0.66, blue: 0.62)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -278,7 +289,7 @@ private struct DeskPreview: View {
                 }
             }
             if !isWindow {
-                Triangle().fill(.white).frame(width: 14, height: 7).offset(x: home.midX - 7, y: home.minY - 6)
+                Triangle().fill(.white).frame(width: 14, height: 7).offset(x: icon - 7, y: home.minY - 6)
             }
             Image(decorative: DemoPicture.image, scale: 1).resizable().scaledToFill()
                 .frame(width: size.width, height: size.height)
@@ -522,7 +533,7 @@ private struct IconsPane: View {
                 : "Used in Glancer's own windows, and in the Dock if you turn that on in General. Finder always shows the original.")
             Divider().padding(.vertical, 4)
             Text("Menu bar icon").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 8) {
                 ForEach(MenuBarIcon.allCases) { icon in
                     IconButton(title: icon.title, isSelected: preferences.menuBarIcon == icon) { preferences.menuBarIcon = icon } picture: {
                         Image(nsImage: icon.image).renderingMode(.template).frame(height: 24)

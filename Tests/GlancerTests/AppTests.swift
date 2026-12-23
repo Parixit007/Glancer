@@ -108,6 +108,25 @@ struct AppTests {
         }
     }
 
+    @Test func everyPopoverSizeShowsAndCustomStartsFromTheLastOne() async {
+        let app = await TestApp { $0.presentation = .popover }
+        app.coordinator.open()
+        func width() -> CGFloat { app.coordinator.window?.contentView?.bounds.width ?? 0 }
+        let limit = (app.coordinator.window?.screen ?? NSScreen.main!).visibleFrame.width - 32
+        for (size, expected) in [(PopoverSize.small, 360.0), (.medium, 520), (.large, 720), (.custom, 720)] {
+            app.preferences.choose(size)
+            #expect(await app.until { abs(width() - min(expected, limit)) < 2 }, "\(size): \(width())")
+        }
+        app.preferences.popoverCustomWidth = 433
+        #expect(await app.until { abs(width() - 433) < 2 }, "\(width())")
+        app.preferences.choose(.small)
+        app.preferences.choose(.custom)
+        #expect(app.preferences.popoverWidth == 433, "a custom size is remembered")
+        app.preferences.popoverCustomWidth = 99_999
+        #expect(await app.until { app.preferences.popoverWidth == 1200 && abs(width() - min(1200, limit)) < 2 }, "\(width())")
+        await app.finish()
+    }
+
     @Test func everyShapeAndProportionFitsItsWindow() async {
         let app = await TestApp { $0.presentation = .window }
         app.coordinator.open()
