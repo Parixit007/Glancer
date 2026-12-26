@@ -202,12 +202,14 @@ struct UpdateInstaller: Sendable {
         try? FileManager.default.removeItem(at: new.deletingLastPathComponent().deletingLastPathComponent())
     }
 
-    /// Only one Glancer can run at a time, so the new one has to wait for this one to finish.
+    /// Waits for process $1 to finish, because only one Glancer can run at a time, and then opens the app at $2.
+    /// For a moment after that, macOS can still think the old one is running and refuse, so it tries more than once.
+    static let reopenScript = #"while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; for try in 1 2 3 4 5 6 7 8 9 10; do /bin/sleep 0.3; /usr/bin/open "$2" && exit; done"#
+
     func openAgainAfterQuitting() throws {
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-        helper.arguments = ["-c", #"while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2""#,
-                            "glancer", String(ProcessInfo.processInfo.processIdentifier), app.path]
+        helper.arguments = ["-c", Self.reopenScript, "glancer", String(ProcessInfo.processInfo.processIdentifier), app.path]
         try helper.run()
     }
 
