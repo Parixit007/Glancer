@@ -17,8 +17,9 @@ Every feature is included. There is no paid tier and no account.
 
 - **One click to look.** Open it from the menu bar, a keyboard shortcut, or by clicking the notch.
 - **Popover or floating window,** in the size you like. Drag the popover off the menu bar and it becomes a window. The window stays on top, over full-screen apps too, and opens in the spot and on the display you pick.
-- **Shapes.** Rectangle with adjustable corners, circle, pill, arch, hexagon, flower, heart and star, with an optional border.
+- **Shapes.** Rectangle with adjustable corners, circle, pill, arch, hexagon, flower, heart and star, with an optional border. They open under the menu bar icon too.
 - **Picture controls.** Mirror, zoom up to 4×, choose which part to show, and freeze the picture to look closely. Center Stage on cameras that have it.
+- **Filters.** Natural, colorful, vivid, warm, amber, gold, cool, black and white, noir, cartoon and sketch, live in the mirror and in your Snaps.
 - **Mic check.** Tells you whether your microphone is picking you up.
 - **Snaps.** Take a photo, draw on it, add the date or a caption, then save, copy or share it, also to Photos.
 - **Reactions.** Buttons for macOS reactions such as balloons, confetti and hearts.

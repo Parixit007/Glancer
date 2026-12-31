@@ -25,12 +25,19 @@ final class CameraController: NSObject, ObservableObject {
     @Published private(set) var canReact = false
     /// The frame that is held still, shown on top of the live picture.
     @Published private(set) var still: CGImage?
+    /// Whether `filteredLayer` has the current picture.
+    @Published private(set) var showsFiltered = false
 
     /// The layer that shows the picture. Only one mirror is ever open, so one layer is enough.
     let pictureLayer: CALayer
 
+    /// The picture with a filter, to put on top of `pictureLayer`.
+    var filteredLayer: CALayer { screen.layer }
+
     /// Shows a drawing instead of the camera.
     let isDemo: Bool
+    /// Makes the drawing move and arrive frame by frame, like a camera's picture.
+    var demoMoves = DeveloperOptions.demoMoves
 
     private let preferences: Preferences
     private let session = AVCaptureSession()
@@ -38,6 +45,8 @@ final class CameraController: NSObject, ObservableObject {
     private let sessionQueue = DispatchQueue(label: "glancer.camera")
     private let frameQueue = DispatchQueue(label: "glancer.camera.frames")
     private let imageContext = CIContext()
+    private let screen = FilterScreen()
+    private var demoCamera: DemoCamera?
 
     /// Shared with the frame queue.
     private struct Pending {
@@ -45,11 +54,14 @@ final class CameraController: NSObject, ObservableObject {
         var isReady = false
         var size: CGSize?
         var requests: [(CGImage?) -> Void] = []
+        var filter = PictureFilter.none
     }
     private let pending = OSAllocatedUnfairLock(uncheckedState: Pending())
 
     private var wanted = false
     private var wantsStill = false
+    /// Used on the frame queue only.
+    private var wasFiltered = false
     private var appliedCenterStage = false
     private var device: AVCaptureDevice?
     private var deviceObservers: [NSKeyValueObservation] = []
@@ -119,8 +131,9 @@ final class CameraController: NSObject, ObservableObject {
     /// Tells anyone waiting for a frame that none is coming.
     private func dropRequests() {
         let waiting = pending.withLockUnchecked { value in
-            let requests = value.requests
+            let requests = value.requests, filter = value.filter
             value = Pending()
+            value.filter = filter
             return requests
         }
         waiting.forEach { $0(nil) }
@@ -130,11 +143,18 @@ final class CameraController: NSObject, ObservableObject {
 
     func start() {
         wanted = true
+        applyFilter()
         if isDemo {
             sourceSize = CGSize(width: DemoPicture.image.width, height: DemoPicture.image.height)
             reactions = [.thumbsUp, .thumbsDown, .balloons, .heart, .fireworks, .rain, .confetti, .lasers]
             canReact = true
-            state = DeveloperOptions.demoState
+            if demoMoves {
+                state = .starting
+                pending.withLockUnchecked { $0.isReady = true }
+                demoCamera = DemoCamera(queue: frameQueue, preview: pictureLayer) { [weak self] in self?.received($0) }
+            } else {
+                state = DeveloperOptions.demoState
+            }
             return
         }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -160,6 +180,8 @@ final class CameraController: NSObject, ObservableObject {
         deviceObservers = []
         suspension = nil
         canReact = false
+        showsFiltered = false
+        demoCamera = nil
         dropRequests()
         guard !isDemo else { return }
         activeCameraID = nil
@@ -314,6 +336,21 @@ final class CameraController: NSObject, ObservableObject {
         AVCaptureDevice.showSystemUserInterface(.videoEffects)
     }
 
+    // MARK: Filters
+
+    /// Also called while the mirror is open, whenever a setting has changed.
+    func applyFilter() {
+        let filter = preferences.filter
+        let old = pending.withLockUnchecked { value in
+            defer { value.filter = filter }
+            return value.filter
+        }
+        if isDemo, !demoMoves { pictureLayer.contents = DemoPicture.filtered(filter) }
+        guard filter != old else { return }
+        thaw() // the frozen picture has the old filter in it
+        if filter == .none, showsFiltered { showsFiltered = false }
+    }
+
     // MARK: Stills
 
     /// Holds the picture still until `thaw()`.
@@ -333,7 +370,7 @@ final class CameraController: NSObject, ObservableObject {
     /// Hands back the next frame, unflipped and uncropped, or nil if the camera stops first. While the picture is held still, it is that one.
     func nextFrame(_ completion: @escaping (CGImage?) -> Void) {
         if let still { return completion(still) }
-        if isDemo { return completion(DemoPicture.image) }
+        if isDemo, !demoMoves { return completion(DemoPicture.filtered(preferences.filter)) }
         guard state == .running else { return completion(nil) }
         pending.withLockUnchecked { $0.requests.append(completion) }
     }
@@ -341,24 +378,32 @@ final class CameraController: NSObject, ObservableObject {
 
 extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from _: AVCaptureConnection) {
-        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) { received(buffer) }
+    }
+
+    /// Every frame comes through here, on the frame queue.
+    private func received(_ buffer: CVPixelBuffer) {
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let (isNewSize, requests) = pending.withLockUnchecked { value -> (Bool, [(CGImage?) -> Void]) in
-            guard value.isReady else { return (false, []) }
-            let result = (value.size != size, value.requests)
+        let (isNewSize, requests, filter) = pending.withLockUnchecked { value -> (Bool, [(CGImage?) -> Void], PictureFilter) in
+            guard value.isReady else { return (false, [], .none) }
+            let result = (value.size != size, value.requests, value.filter)
             value.size = size
             value.requests = []
             return result
         }
-        if isNewSize {
+        let picture = filter.apply(to: CIImage(cvPixelBuffer: buffer))
+        let isFiltered = filter != .none && screen.draw(picture)
+        if isNewSize || isFiltered != wasFiltered {
+            wasFiltered = isFiltered
             DispatchQueue.main.async { [self] in
                 guard wanted, pending.withLockUnchecked({ $0.isReady }) else { return }
+                // Together, so that the plain picture is never seen for a moment first.
+                showsFiltered = isFiltered && preferences.filter != .none
                 sourceSize = size
                 state = .running
             }
         }
         if !requests.isEmpty {
-            let picture = CIImage(cvPixelBuffer: buffer)
             let image = imageContext.createCGImage(picture, from: picture.extent)
             DispatchQueue.main.async { requests.forEach { $0(image) } }
         }

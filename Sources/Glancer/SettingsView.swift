@@ -405,6 +405,16 @@ private struct CameraPane: View {
                 Button("Reset Zoom and Position") { preferences.geometry = FeedGeometry(mirrored: preferences.mirrored) }
                     .disabled(preferences.geometry == FeedGeometry(mirrored: preferences.mirrored))
             }
+            Row("Filter", alignment: .top) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(58), spacing: 6), count: 6), alignment: .leading, spacing: 6) {
+                    ForEach(PictureFilter.allCases) { filter in
+                        IconButton(title: filter.title, isSelected: preferences.filter == filter) { preferences.filter = filter } picture: {
+                            FilterPreview(filter: filter).frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                Note("Only for the mirror and your Snaps. People on a call see you without it.")
+            }
             Rule()
             Row("Microphone") {
                 Toggle("Show whether my microphone picks me up", isOn: $preferences.micCheck)

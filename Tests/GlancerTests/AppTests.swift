@@ -65,7 +65,7 @@ final class TestApp {
     /// Everything that must be off whenever no mirror is on screen.
     var isFullyOff: Bool {
         !coordinator.isOpen && coordinator.camera.state == .off && coordinator.mic.state == .off
-            && coordinator.countdown == nil && !coordinator.showsReactions && coordinator.window == nil
+            && coordinator.countdown == nil && !coordinator.showsEffects && coordinator.window == nil
     }
 
     var savedFiles: [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
@@ -284,6 +284,87 @@ struct AppTests {
         app.coordinator.open()
         await app.settle()
         #expect(camera.still == nil)
+        await app.finish()
+    }
+
+    // MARK: Filters
+
+    @Test func filtersAreInTheMenuAndRemembered() async throws {
+        let app = await TestApp { $0.presentation = .popover }
+        for filter in [PictureFilter.cartoon, .blackAndWhite, .none] {
+            let item = try #require(app.delegate.makeMenu().items.first { $0.title == "Filter" }?.submenu?.items.first { $0.title == filter.fullTitle })
+            _ = item.target?.perform(item.action)
+            #expect(app.preferences.filter == filter && Preferences().filter == filter)
+        }
+        SettingsStore.defaults.set("\"fromTheFuture\"", forKey: "filter")
+        #expect(Preferences().filter == .none, "an unknown filter is no filter")
+        await app.finish()
+    }
+
+    /// With frames that take the same way as a camera's.
+    @Test(arguments: [Presentation.popover, .window]) func filtersCoverTheLivePicture(home: Presentation) async throws {
+        let app = await TestApp { $0.presentation = home; $0.filter = .noir }
+        let camera = app.coordinator.camera
+        camera.demoMoves = true
+        app.coordinator.open()
+        #expect(await app.until { camera.state == .running })
+        #expect(camera.showsFiltered, "the plain picture isn't shown first")
+        await app.settle(0.15)
+        let live = camera.pictureLayer, filtered = camera.filteredLayer
+        #expect(filtered.superlayer === live.superlayer && !filtered.isHidden && filtered.zPosition > live.zPosition)
+        #expect(filtered.frame == live.frame && CATransform3DEqualToTransform(filtered.transform, live.transform))
+
+        app.preferences.filter = .none
+        #expect(await app.until { !camera.showsFiltered && filtered.isHidden && !live.isHidden })
+        app.preferences.filter = .cartoon
+        #expect(await app.until { camera.showsFiltered && !filtered.isHidden })
+        app.preferences.shape = .circle // the picture moves to another window, and so must the filtered one
+        #expect(await app.until { (filtered.superlayer?.delegate as? NSView)?.window === app.coordinator.window && app.coordinator.window?.isVisible == true })
+        await app.settle(0.2)
+        #expect(filtered.frame == live.frame && camera.showsFiltered)
+
+        app.coordinator.close()
+        #expect(await app.until { app.isFullyOff })
+        #expect(!camera.showsFiltered)
+        app.preferences.filter = .none
+        app.coordinator.open()
+        #expect(await app.until { camera.state == .running })
+        await app.settle(0.15)
+        #expect(!camera.showsFiltered && !live.isHidden)
+        await app.finish()
+    }
+
+    /// Whether a picture has no colors in it.
+    private func isGray(_ image: CGImage) -> Bool {
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        return stride(from: 0, to: image.width, by: 97).allSatisfy { x in
+            stride(from: 0, to: image.height, by: 61).allSatisfy { y in
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return true }
+                return max(abs(color.redComponent - color.greenComponent), abs(color.greenComponent - color.blueComponent)) < 0.03
+            }
+        }
+    }
+
+    @Test(arguments: [false, true]) func snapsAndFrozenPicturesHaveTheFilter(moving: Bool) async throws {
+        let app = await TestApp { $0.presentation = .window; $0.filter = .blackAndWhite; $0.snapAutoSave = true; $0.snapFrame = .plain; $0.snapDate = false }
+        let camera = app.coordinator.camera
+        camera.demoMoves = moving
+        app.coordinator.open()
+        #expect(await app.until { camera.state == .running })
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.savedFiles.count == 1 })
+        let photo = try #require(NSBitmapImageRep(data: Data(contentsOf: app.savedFiles[0]))?.cgImage)
+        #expect(isGray(photo))
+
+        camera.freeze()
+        #expect(await app.until { camera.still != nil })
+        #expect(isGray(try #require(camera.still)))
+        app.preferences.filter = .vivid
+        #expect(await app.until { camera.still == nil }, "another filter needs a new picture")
+        app.coordinator.takeSnap()
+        #expect(await app.until { app.savedFiles.count == 2 })
+        let colorful = try app.savedFiles.compactMap { NSBitmapImageRep(data: try Data(contentsOf: $0))?.cgImage }.filter { !isGray($0) }
+        #expect(colorful.count == 1)
         await app.finish()
     }
 
@@ -682,9 +763,11 @@ struct AppTests {
                 $0.snapDate = n % 5 != 0
                 $0.snapReadable = readable
                 $0.snapAutoSave = true
+                $0.filter = PictureFilter.allCases[(n * 5) % 12]
             }
+            app.coordinator.camera.demoMoves = n % 3 == 2
             app.coordinator.open()
-            app.coordinator.showsReactions = n % 2 == 1
+            app.coordinator.showsEffects = n % 2 == 1
             await app.settle(0.05)
             let window = try #require(app.coordinator.window)
             let content = try #require(window.contentView?.bounds.size)

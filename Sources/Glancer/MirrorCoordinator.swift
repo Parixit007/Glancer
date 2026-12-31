@@ -16,7 +16,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     @Published private(set) var countdown: Int?
     @Published private(set) var flash = false
     @Published private(set) var toast: String?
-    @Published var showsReactions = false
+    @Published var showsEffects = false
 
     /// Supplied by the app: where the popover points when it isn't opened by a click.
     var defaultAnchor: () -> NSView? = { nil }
@@ -141,7 +141,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         popover = nil
         isClosing = false
         isWaitingForPopover = false
-        showsReactions = false
+        showsEffects = false
         hasFocusedControl = false
         toast = nil
         camera.stop()
@@ -365,9 +365,9 @@ final class MirrorCoordinator: NSObject, ObservableObject {
             }
             placed = (preferences.placement, preferences.display)
         }
+        camera.applyFilter()
         camera.applyCenterStage()
         updateMic()
-        if !preferences.reactionsEnabled { showsReactions = false }
         if !preferences.snapsEnabled { cancelCountdown() }
     }
 

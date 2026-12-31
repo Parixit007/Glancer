@@ -186,6 +186,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shapes.add(shape.title, on: preferences.shape == shape) { [preferences] in preferences.shape = shape }
         }
         menu.add("Shape", symbol: "seal", submenu: shapes)
+
+        let filters = NSMenu()
+        filters.autoenablesItems = false
+        for filter in PictureFilter.allCases {
+            filters.add(filter.fullTitle, on: preferences.filter == filter) { [preferences] in preferences.filter = filter }
+            if filter == .none { filters.addItem(.separator()) }
+        }
+        menu.add("Filter", symbol: "camera.filters", submenu: filters)
         menu.addItem(.separator())
 
         menu.add("Mirror Picture", on: preferences.mirrored) { [preferences] in preferences.geometry = preferences.geometry.flipped }

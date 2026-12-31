@@ -1,5 +1,6 @@
-import CoreGraphics
+import CoreImage
 import GlancerCore
+import QuartzCore
 
 /// A drawn stand-in for the camera picture. Used by `GLANCER_DEMO=1` and by the previews in Settings,
 /// so neither ever needs a photo of a real person.
@@ -66,4 +67,42 @@ enum DemoPicture {
         fill(0x2F5D62, box(756, 620, 22, 8, 3))
         return c.makeImage()!
     }()
+
+    private static var latest: (filter: PictureFilter, image: CGImage)?
+
+    static func filtered(_ filter: PictureFilter) -> CGImage {
+        guard filter != .none else { return image }
+        if let latest, latest.filter == filter { return latest.image }
+        let picture = filter.apply(to: CIImage(cgImage: image))
+        let result = CIContext().createCGImage(picture, from: picture.extent) ?? image
+        latest = (filter, result)
+        return result
+    }
+}
+
+/// Moves the drawing from side to side and hands it over as camera frames, in the format cameras use.
+final class DemoCamera {
+    private let timer: DispatchSourceTimer
+
+    init(queue: DispatchQueue, preview: CALayer, deliver: @escaping (CVPixelBuffer) -> Void) {
+        let context = CIContext(), drawing = CIImage(cgImage: DemoPicture.image), start = CACurrentMediaTime()
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 30)
+        timer.setEventHandler {
+            let sway = sin((CACurrentMediaTime() - start) * 2) * 90
+            let picture = drawing.clampedToExtent().transformed(by: CGAffineTransform(translationX: sway, y: 0)).cropped(to: drawing.extent)
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, Int(drawing.extent.width), Int(drawing.extent.height), kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &buffer)
+            guard let buffer else { return }
+            context.render(picture, to: buffer)
+            // What the camera's own preview would show.
+            let plain = context.createCGImage(picture, from: picture.extent)
+            DispatchQueue.main.async { preview.contents = plain }
+            deliver(buffer)
+        }
+        timer.resume()
+    }
+
+    deinit { timer.cancel() }
 }

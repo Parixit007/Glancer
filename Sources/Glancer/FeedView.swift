@@ -5,6 +5,9 @@ import SwiftUI
 /// Shows the camera layer, flipped, zoomed and cut to shape.
 struct FeedView: NSViewRepresentable {
     let pictureLayer: CALayer
+    /// Covers the live picture while a filter is on.
+    let filteredLayer: CALayer
+    let showsFiltered: Bool
     /// A frame to show instead of the live picture.
     let still: CGImage?
     let isShowing: Bool
@@ -26,7 +29,7 @@ struct FeedView: NSViewRepresentable {
         view.cornerRadius = cornerRadius
         view.onChange = onChange
         view.onPull = onPull
-        view.show(pictureLayer, still: still, visible: isShowing)
+        view.show(pictureLayer, filtered: filteredLayer, showsFiltered: showsFiltered, still: still, visible: isShowing)
         view.needsLayout = true
     }
 }
@@ -41,6 +44,7 @@ final class FeedNSView: NSView {
     private var pullStart: NSPoint?
 
     private weak var picture: CALayer?
+    private weak var filtered: CALayer?
     private let stillPicture = CALayer()
     private let outline = CAShapeLayer()
 
@@ -74,13 +78,16 @@ final class FeedNSView: NSView {
         onPull()
     }
 
-    func show(_ layer: CALayer, still: CGImage?, visible: Bool) {
+    func show(_ layer: CALayer, filtered: CALayer, showsFiltered: Bool, still: CGImage?, visible: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // The one camera layer moves between the popover and the floating window.
-        if visible, layer.superlayer !== self.layer { self.layer?.addSublayer(layer) }
-        if visible || layer.superlayer === self.layer { layer.isHidden = !visible }
+        for (layer, isWanted) in [(layer, visible), (filtered, visible && showsFiltered)] {
+            if isWanted, layer.superlayer !== self.layer { self.layer?.addSublayer(layer) }
+            if isWanted || layer.superlayer === self.layer { layer.isHidden = !isWanted }
+        }
         picture = layer
+        self.filtered = filtered
         stillPicture.contents = visible ? still : nil
         stillPicture.isHidden = !visible || still == nil
         CATransaction.commit()
@@ -93,7 +100,7 @@ final class FeedNSView: NSView {
         if let picture, picture.superlayer === layer {
             // FeedGeometry works y-down; this view's layer is y-up.
             let placed = geometry.layout(source: sourceSize, in: bounds.size)
-            for picture in [picture, stillPicture] {
+            for picture in [picture, filtered, stillPicture].compactMap({ $0 }) where picture.superlayer === layer {
                 picture.setAffineTransform(.identity)
                 picture.bounds = CGRect(origin: .zero, size: placed.size)
                 picture.position = CGPoint(x: placed.center.x, y: bounds.height - placed.center.y)

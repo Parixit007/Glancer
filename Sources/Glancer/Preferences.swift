@@ -101,6 +101,9 @@ final class Preferences: ObservableObject {
     @Stored("panY") var panY = 0.0
     @Stored("centerStage") var centerStage = false
 
+    // Filter
+    @Stored("filter") var filter = PictureFilter.none
+
     // Popover
     @Stored("popoverSize") var popoverSize = PopoverSize.medium
     @Stored("popoverCustomWidth") var popoverCustomWidth: Double? = nil

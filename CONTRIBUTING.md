@@ -22,7 +22,7 @@ These environment variables work with `open --env NAME=value dist/Glancer.app`:
 
 | Variable | Effect |
 | --- | --- |
-| `GLANCER_DEMO=1` | Shows a drawing instead of the camera, and a pretend microphone. `denied`, `none`, `failed` and `starting` show those problems instead. |
+| `GLANCER_DEMO=1` | Shows a drawing instead of the camera, and a pretend microphone. `denied`, `none`, `failed` and `starting` show those problems instead. `moving` sends the drawing through the same steps as a camera's frames. |
 | `GLANCER_OPEN=mirror` | Opens the mirror at launch. `settings:mirror` opens that Settings pane; the others are `general`, `camera`, `snaps`, `icons` and `about`. `update` looks for a new version and shows it, and `install-update` also installs it. |
 | `GLANCER_UPDATES=file:///path/latest.json` | Reads the newest release from a file instead of GitHub. |
 | `GLANCER_DEFAULTS=glancer.dev` | Uses separate settings, so yours stay as they are. |

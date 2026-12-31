@@ -6,6 +6,8 @@ enum DeveloperOptions {
     /// `GLANCER_DEMO=1` swaps the camera for a drawing: for development and screenshots without a camera.
     /// `denied`, `none`, `failed` and `starting` instead of `1` show what those problems look like.
     nonisolated static let isDemo = demo != nil
+    /// `GLANCER_DEMO=moving` sends the drawing through the same steps as a camera's frames, thirty times a second.
+    nonisolated static let demoMoves = demo == "moving"
     nonisolated private static let demo = ProcessInfo.processInfo.environment["GLANCER_DEMO"]
 
     nonisolated static var demoState: CameraController.State {

@@ -32,7 +32,7 @@ struct MirrorView: View {
             let compact = hasProblem || size.width < (hasStraightSides ? 236 : 290)
             let grip = outline.shape.handle(in: CGRect(origin: .zero, size: size), cornerRadius: outline.cornerRadius, inset: 14)
             ZStack {
-                FeedView(pictureLayer: camera.pictureLayer, still: camera.still, isShowing: camera.state == .running && coordinator.home == home,
+                FeedView(pictureLayer: camera.pictureLayer, filteredLayer: camera.filteredLayer, showsFiltered: camera.showsFiltered, still: camera.still, isShowing: camera.state == .running && coordinator.home == home,
                          sourceSize: camera.sourceSize, geometry: preferences.geometry,
                          shape: shape, cornerRadius: preferences.cornerRadius,
                          onChange: { preferences.geometry = $0 }, onPull: { coordinator.pullOffAndDrag() })
@@ -46,7 +46,12 @@ struct MirrorView: View {
 
                 VStack(spacing: 6) {
                     let isCounting = coordinator.countdown != nil
-                    if hasRoomOnTop, !isCounting { messages(size) }
+                    let showsEffects = coordinator.showsEffects && !compact && !hasProblem && !isCounting
+                    // On top, where there is room, so that the two rows don't cover the face together.
+                    if hasRoomOnTop, !isCounting {
+                        messages(size)
+                        if showsEffects { reactions(size) }
+                    }
                     Spacer(minLength: 0)
                     if let count = coordinator.countdown {
                         Text("\(count)")
@@ -63,8 +68,11 @@ struct MirrorView: View {
                             .frame(maxWidth: size.width * 0.76)
                         Spacer(minLength: 0)
                     }
-                    if !hasRoomOnTop, !isCounting { messages(size) }
-                    if coordinator.showsReactions, !compact, !hasProblem, !isCounting { ReactionTray(coordinator: coordinator, camera: camera) }
+                    if !hasRoomOnTop, !isCounting, !showsEffects { messages(size) }
+                    if showsEffects {
+                        if !hasRoomOnTop { reactions(size) }
+                        FilterStrip(preferences: preferences, showsNames: hasRoomOnTop).frame(maxWidth: effectsWidth(size))
+                    }
                     if showsControls { controls(compact: compact, size: size, grip: grip).focused($hasFocusedControl) }
                 }
                 .padding(.top, topInset(size))
@@ -87,7 +95,7 @@ struct MirrorView: View {
         .onHover { hovering = $0 }
         .onChange(of: hasFocusedControl) { coordinator.hasFocusedControl = $1 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showsControls)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: coordinator.showsReactions)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: coordinator.showsEffects)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: coordinator.toast)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: coordinator.countdown)
     }
@@ -133,6 +141,12 @@ struct MirrorView: View {
         }
     }
 
+    private func effectsWidth(_ size: CGSize) -> CGFloat { size.width * (shape == .capsule ? 0.84 : hasStraightSides ? 0.94 : hasRoomOnTop ? 0.8 : 0.62) }
+
+    @ViewBuilder private func reactions(_ size: CGSize) -> some View {
+        if preferences.reactionsEnabled { ReactionTray(coordinator: coordinator, camera: camera).frame(maxWidth: effectsWidth(size) * (hasStraightSides ? 1 : 0.85)) }
+    }
+
     @ViewBuilder private func messages(_ size: CGSize) -> some View {
         if camera.still != nil {
             // Instead of the mic meter: this is a moment for looking closely.
@@ -156,8 +170,8 @@ struct MirrorView: View {
             if compact {
                 moreButton
             } else {
-                if preferences.reactionsEnabled {
-                    RoundButton("Reactions", symbol: "party.popper.fill", isOn: coordinator.showsReactions) { coordinator.showsReactions.toggle() }
+                RoundButton(preferences.reactionsEnabled ? "Filters and reactions" : "Filters", symbol: "camera.filters", isOn: coordinator.showsEffects) {
+                    coordinator.showsEffects.toggle()
                 }
                 RoundButton(preferences.micCheck ? "Turn off the microphone check" : "Check the microphone",
                             symbol: "mic.fill", isOn: preferences.micCheck) { preferences.micCheck.toggle() }
