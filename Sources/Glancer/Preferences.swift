@@ -168,7 +168,7 @@ final class Preferences: ObservableObject {
         }
     }
 
-    /// Up to version 1.2, a stray swipe could push the picture to the side for good. Brings it back, once.
+    /// Up to version 1.2, a swipe always ended at the edge of a round mirror. Brings the picture back, once.
     func centerOnce() {
         guard !wasCentered else { return }
         wasCentered = true

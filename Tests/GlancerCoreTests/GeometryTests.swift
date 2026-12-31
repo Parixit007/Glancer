@@ -273,13 +273,19 @@ private func corners(_ image: CGImage) -> String {
 struct PanningTests {
     let camera = CGSize(width: 1920, height: 1080)
 
-    @Test func aStraySwipeCannotPushSomeoneOutOfARoundMirror() throws {
+    @Test func aRoundWindowCanBePannedWithoutZoom() throws {
         let circle = CGSize(width: 288, height: 288)
-        #expect(FeedGeometry().slack(source: camera, in: circle).width == 112, "there is room to move, so Settings can still do it")
-        #expect(FeedGeometry().scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle) == nil)
-        #expect(FeedGeometry().layout(source: camera, in: circle).center == CGPoint(x: 144, y: 144))
-        // Zoomed in, scrolling is how you look around.
-        #expect(try #require(FeedGeometry(zoom: 2).scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle)).pan != .zero)
+        #expect(FeedGeometry().slack(source: camera, in: circle).width == 112)
+        #expect(FeedGeometry().slack(source: camera, in: circle).height == 0)
+        let moved = try #require(FeedGeometry().scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle))
+        #expect(moved.pan == CGPoint(x: 0.5, y: 0))
+    }
+
+    @Test func snapsToTheMiddleOnlyWhenClose() {
+        let circle = CGSize(width: 288, height: 288) // 112 points of room to each side
+        func snapped(_ x: CGFloat) -> CGFloat { FeedGeometry(pan: CGPoint(x: x, y: 0)).snappedToCenter(within: 7, source: camera, in: circle).pan.x }
+        #expect(snapped(0.05) == 0 && snapped(-0.05) == 0)
+        #expect(snapped(0.1) == 0.1 && snapped(-1) == -1)
     }
 
     @Test func zoomingAllTheWayOutCentersThePicture() {

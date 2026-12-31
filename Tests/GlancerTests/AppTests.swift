@@ -368,6 +368,73 @@ struct AppTests {
         await app.finish()
     }
 
+    /// A trackpad event, as macOS sends it. Phases: 1 began, 2 changed, 4 ended; `glide` for what follows after the fingers are gone.
+    private func swipe(_ x: Double, _ y: Double = 0, phase: Int64 = 0, glide: Int64 = 0) throws -> NSEvent {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(y), wheel2: Int32(x), wheel3: 0))
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: glide)
+        return try #require(NSEvent(cgEvent: event))
+    }
+
+    @Test(arguments: [(Presentation.popover, MirrorShape.circle), (.window, .circle), (.popover, .heart), (.window, .star)])
+    func twoFingersMoveThePictureInsideItsShape(home: Presentation, shape: MirrorShape) async throws {
+        let app = await TestApp { $0.presentation = home; $0.shape = shape }
+        app.coordinator.open()
+        await app.settle(0.3)
+        let window = try #require(app.coordinator.window), content = try #require(window.contentView)
+        // The picture itself must be what lies under the pointer, or it never hears of the swipe.
+        let middle = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+        let picture = try #require(content.hitTest(middle) as? FeedNSView, "\(String(describing: content.hitTest(middle)))")
+        let place = window.frame, live = app.coordinator.camera.pictureLayer, start = live.frame.midX
+        let room = app.preferences.geometry.slack(source: app.coordinator.camera.sourceSize, in: content.bounds.size).width
+        #expect(room > 60)
+
+        picture.scrollWheel(with: try swipe(0, phase: 1))
+        for _ in 0..<10 { picture.scrollWheel(with: try swipe(3, phase: 2)) }
+        await app.settle()
+        #expect(abs(live.frame.midX - start - 30) < 1, "it moves exactly as far as the fingers: \(live.frame.midX - start)")
+        #expect(abs(app.preferences.panX + 30 / room) < 0.02 && window.frame == place, "and the window stays where it is")
+
+        // The fingers are gone, but macOS goes on scrolling.
+        picture.scrollWheel(with: try swipe(0, phase: 4))
+        for step in 0..<40 { picture.scrollWheel(with: try swipe(30, glide: step == 0 ? 1 : 2)) }
+        await app.settle()
+        #expect(abs(live.frame.midX - start - 30) < 1, "the glide doesn't throw it to the edge")
+
+        // Slowly back: it stops exactly in the middle, and slowly on: it leaves the middle again.
+        picture.scrollWheel(with: try swipe(0, phase: 1))
+        for _ in 0..<26 { picture.scrollWheel(with: try swipe(-1, phase: 2)) }
+        #expect(picture.geometry.pan == .zero)
+        for _ in 0..<20 { picture.scrollWheel(with: try swipe(-1, phase: 2)) }
+        #expect(abs(picture.geometry.pan.x - 16 / room) < 0.02)
+        await app.settle()
+
+        // It is still there the next time.
+        let kept = app.preferences.panX
+        app.coordinator.close()
+        _ = await app.until { app.isFullyOff }
+        app.coordinator.open()
+        await app.settle(0.2)
+        #expect(app.preferences.panX == kept)
+        await app.finish()
+    }
+
+    @Test func tappingTwiceWithTwoFingersBringsItBack() async throws {
+        let app = await TestApp { $0.presentation = .popover; $0.shape = .circle }
+        app.coordinator.open()
+        await app.settle(0.3)
+        let content = try #require(app.coordinator.window?.contentView)
+        let picture = try #require(content.hitTest(NSPoint(x: content.bounds.midX, y: content.bounds.midY)) as? FeedNSView)
+        picture.scrollWheel(with: try swipe(80, phase: 1))
+        #expect(picture.geometry.pan.x < 0)
+        picture.smartMagnify(with: try swipe(0))
+        #expect(picture.geometry == FeedGeometry())
+        picture.smartMagnify(with: try swipe(0))
+        #expect(picture.geometry.zoom == 2)
+        await app.finish()
+    }
+
     @Test func aPictureStuckAtTheSideIsCenteredOnce() async {
         let stuck = await TestApp { $0.shape = .circle; $0.geometry = FeedGeometry(mirrored: true, zoom: 1, pan: CGPoint(x: -1, y: 0)) }
         #expect(stuck.preferences.geometry == FeedGeometry(mirrored: true))

@@ -52,16 +52,19 @@ public struct FeedGeometry: Equatable, Sendable {
     }
 
     /// The same picture, moved by a scroll of `delta` points. Nil if there is nowhere to move it.
-    ///
-    /// Only while zoomed in. A round mirror could be moved without that too, but then one stray swipe leaves
-    /// people at its edge, and nothing they see says why.
     public func scrolled(by delta: CGSize, source: CGSize, in container: CGSize) -> FeedGeometry? {
-        guard zoom > Self.zoomRange.lowerBound else { return nil }
         let slack = slack(source: source, in: container)
         guard slack.width > 0.5 || slack.height > 0.5 else { return nil }
         return FeedGeometry(mirrored: mirrored, zoom: zoom, pan: CGPoint(
             x: slack.width > 0.5 ? pan.x - delta.width / slack.width : pan.x,
             y: slack.height > 0.5 ? pan.y - delta.height / slack.height : pan.y))
+    }
+
+    /// The same picture, but exactly in the middle if it is less than `reach` points away from it.
+    public func snappedToCenter(within reach: CGFloat, source: CGSize, in container: CGSize) -> FeedGeometry {
+        let slack = slack(source: source, in: container)
+        return FeedGeometry(mirrored: mirrored, zoom: zoom, pan: CGPoint(x: abs(pan.x * slack.width) < reach ? 0 : pan.x,
+                                                                        y: abs(pan.y * slack.height) < reach ? 0 : pan.y))
     }
 
     /// The horizontal flip, for a layer or context centered on the picture.

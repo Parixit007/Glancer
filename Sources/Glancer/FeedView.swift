@@ -42,6 +42,8 @@ final class FeedNSView: NSView {
     var onChange: (FeedGeometry) -> Void = { _ in }
     var onPull: () -> Void = {}
     private var pullStart: NSPoint?
+    /// Where the picture is during a swipe, before it snaps to the middle.
+    private var swipe: FeedGeometry?
 
     private weak var picture: CALayer?
     private weak var filtered: CALayer?
@@ -119,16 +121,34 @@ final class FeedNSView: NSView {
         if shape != nil { DispatchQueue.main.async { [weak self] in self?.window?.invalidateShadow() } }
     }
 
-    // MARK: Pinch to zoom, scroll to move the crop
+    // MARK: Pinch to zoom, swipe to move the picture
 
     override func magnify(with event: NSEvent) {
+        swipe = nil
         change(to: geometry.zoomed(to: geometry.zoom * (1 + event.magnification)))
     }
 
+    /// Two fingers move the picture inside its shape, as far as they move and no further.
     override func scrollWheel(with event: NSEvent) {
+        // macOS keeps scrolling for a while after the fingers are gone. A mirror is so small that this would always end at its edge.
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) || event.phase.isEmpty { swipe = geometry }
         let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
-        guard let next = geometry.scrolled(by: delta, source: sourceSize, in: bounds.size) else { return super.scrollWheel(with: event) }
-        change(to: next)
+        guard let next = (swipe ?? geometry).scrolled(by: delta, source: sourceSize, in: bounds.size) else { return super.scrollWheel(with: event) }
+        swipe = next // the exact position, so that a slow swipe can leave the middle again
+        let isTrackpad = !event.phase.isEmpty
+        let shown = isTrackpad ? next.snappedToCenter(within: 7, source: sourceSize, in: bounds.size) : next
+        if isTrackpad, shown.pan == .zero, geometry.pan != .zero {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        change(to: shown)
+    }
+
+    /// Tapping twice with two fingers: back to the whole picture in the middle, or closer if it is there already.
+    override func smartMagnify(with _: NSEvent) {
+        swipe = nil
+        let plain = FeedGeometry(mirrored: geometry.mirrored)
+        change(to: geometry == plain ? plain.zoomed(to: 2) : plain)
     }
 
     private func change(to next: FeedGeometry) {
