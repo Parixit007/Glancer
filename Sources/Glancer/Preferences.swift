@@ -99,6 +99,7 @@ final class Preferences: ObservableObject {
     @Stored("zoom") var zoom = 1.0
     @Stored("panX") var panX = 0.0
     @Stored("panY") var panY = 0.0
+    @Stored("wasCentered") var wasCentered = false
     @Stored("centerStage") var centerStage = false
 
     // Filter
@@ -165,6 +166,13 @@ final class Preferences: ObservableObject {
             panX = newValue.pan.x
             panY = newValue.pan.y
         }
+    }
+
+    /// Up to version 1.2, a stray swipe could push the picture to the side for good. Brings it back, once.
+    func centerOnce() {
+        guard !wasCentered else { return }
+        wasCentered = true
+        geometry = geometry.zoomed(to: zoom)
     }
 
     var popoverWidth: Double {

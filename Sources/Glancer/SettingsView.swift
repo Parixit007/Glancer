@@ -387,10 +387,10 @@ private struct CameraPane: View {
             }
             Row("Zoom") {
                 HStack(spacing: 10) {
-                    Slider(value: $preferences.zoom, in: 1...4) { Text("Zoom") }.labelsHidden().frame(width: 220)
+                    Slider(value: Binding(get: { preferences.zoom }, set: { preferences.geometry = preferences.geometry.zoomed(to: $0) }), in: 1...4) { Text("Zoom") }.labelsHidden().frame(width: 220)
                     Text("\(preferences.zoom, format: .number.precision(.fractionLength(1)))×").monospacedDigit().foregroundStyle(.secondary)
                 }
-                Note("Or pinch the mirror to zoom, then scroll to move around.")
+                Note("Or pinch the mirror to zoom in, then scroll to move around.")
             }
             Row("Position") {
                 let slack = preferences.geometry.slack(source: camera.sourceSize, in: preferences.mirrorSize)

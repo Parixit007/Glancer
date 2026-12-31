@@ -122,7 +122,7 @@ final class FeedNSView: NSView {
     // MARK: Pinch to zoom, scroll to move the crop
 
     override func magnify(with event: NSEvent) {
-        change(to: FeedGeometry(mirrored: geometry.mirrored, zoom: geometry.zoom * (1 + event.magnification), pan: geometry.pan))
+        change(to: geometry.zoomed(to: geometry.zoom * (1 + event.magnification)))
     }
 
     override func scrollWheel(with event: NSEvent) {

@@ -368,6 +368,33 @@ struct AppTests {
         await app.finish()
     }
 
+    @Test func aPictureStuckAtTheSideIsCenteredOnce() async {
+        let stuck = await TestApp { $0.shape = .circle; $0.geometry = FeedGeometry(mirrored: true, zoom: 1, pan: CGPoint(x: -1, y: 0)) }
+        #expect(stuck.preferences.geometry == FeedGeometry(mirrored: true))
+        stuck.preferences.panX = 0.3 // chosen in Settings, so it stays the next time
+        stuck.preferences.centerOnce()
+        #expect(stuck.preferences.panX == 0.3)
+        await stuck.finish()
+
+        let zoomed = await TestApp { $0.geometry = FeedGeometry(zoom: 2, pan: CGPoint(x: 0.5, y: 0.5)) }
+        #expect(zoomed.preferences.panX == 0.5, "someone who zoomed in meant it")
+        await zoomed.finish()
+    }
+
+    @Test func zoomingWithTheKeysAndBackCentersThePicture() async {
+        let app = await TestApp { $0.presentation = .popover; $0.shape = .circle }
+        app.coordinator.open()
+        await app.settle(0.2)
+        key("+", code: 24, .keyDown, to: app)
+        app.preferences.panX = 0.8
+        key("+", code: 24, .keyDown, to: app)
+        #expect(app.preferences.zoom == 1.5 && app.preferences.panX == 0.8)
+        key("-", code: 27, .keyDown, to: app)
+        key("-", code: 27, .keyDown, to: app)
+        #expect(app.preferences.geometry == FeedGeometry())
+        await app.finish()
+    }
+
     @Test func undoCoversDrawing() async {
         let app = await TestApp()
         let model = app.delegate.snapEditors.open(DemoPicture.image, preferences: app.preferences, avoiding: nil)

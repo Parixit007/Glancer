@@ -273,12 +273,19 @@ private func corners(_ image: CGImage) -> String {
 struct PanningTests {
     let camera = CGSize(width: 1920, height: 1080)
 
-    @Test func aRoundWindowCanBePannedWithoutZoom() throws {
+    @Test func aStraySwipeCannotPushSomeoneOutOfARoundMirror() throws {
         let circle = CGSize(width: 288, height: 288)
-        #expect(FeedGeometry().slack(source: camera, in: circle).width == 112)
-        #expect(FeedGeometry().slack(source: camera, in: circle).height == 0)
-        let moved = try #require(FeedGeometry().scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle))
-        #expect(moved.pan == CGPoint(x: 0.5, y: 0))
+        #expect(FeedGeometry().slack(source: camera, in: circle).width == 112, "there is room to move, so Settings can still do it")
+        #expect(FeedGeometry().scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle) == nil)
+        #expect(FeedGeometry().layout(source: camera, in: circle).center == CGPoint(x: 144, y: 144))
+        // Zoomed in, scrolling is how you look around.
+        #expect(try #require(FeedGeometry(zoom: 2).scrolled(by: CGSize(width: -56, height: 30), source: camera, in: circle)).pan != .zero)
+    }
+
+    @Test func zoomingAllTheWayOutCentersThePicture() {
+        let aside = FeedGeometry(mirrored: false, zoom: 3, pan: CGPoint(x: -1, y: 0.4))
+        #expect(aside.zoomed(to: 1.5).pan == aside.pan)
+        for zoom in [1, 0.4] { #expect(aside.zoomed(to: zoom) == FeedGeometry(mirrored: false)) }
     }
 
     @Test func aFullPictureCannotBePanned() {

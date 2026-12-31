@@ -469,8 +469,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     }
 
     func setZoom(_ zoom: Double) {
-        let now = preferences.geometry
-        preferences.geometry = FeedGeometry(mirrored: now.mirrored, zoom: zoom, pan: now.pan)
+        preferences.geometry = preferences.geometry.zoomed(to: zoom)
     }
 
     func react(with reaction: AVCaptureReactionType) {

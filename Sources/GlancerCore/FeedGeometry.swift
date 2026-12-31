@@ -46,8 +46,17 @@ public struct FeedGeometry: Equatable, Sendable {
                       height: max(0, source.height * scale - container.height) / 2)
     }
 
+    /// The same picture, larger or smaller. All the way out it is in the middle again.
+    public func zoomed(to zoom: CGFloat) -> FeedGeometry {
+        FeedGeometry(mirrored: mirrored, zoom: zoom, pan: zoom > Self.zoomRange.lowerBound ? pan : .zero)
+    }
+
     /// The same picture, moved by a scroll of `delta` points. Nil if there is nowhere to move it.
+    ///
+    /// Only while zoomed in. A round mirror could be moved without that too, but then one stray swipe leaves
+    /// people at its edge, and nothing they see says why.
     public func scrolled(by delta: CGSize, source: CGSize, in container: CGSize) -> FeedGeometry? {
+        guard zoom > Self.zoomRange.lowerBound else { return nil }
         let slack = slack(source: source, in: container)
         guard slack.width > 0.5 || slack.height > 0.5 else { return nil }
         return FeedGeometry(mirrored: mirrored, zoom: zoom, pan: CGPoint(
