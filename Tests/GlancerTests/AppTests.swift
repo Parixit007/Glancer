@@ -334,6 +334,25 @@ struct AppTests {
         await app.finish()
     }
 
+    /// On a slow Mac, the first filtered frames are drawn long before the mirror gets to show them.
+    @Test func aBusyMacDoesNotStallTheFilteredPicture() async {
+        let app = await TestApp { $0.presentation = .window; $0.filter = .warm }
+        let camera = app.coordinator.camera
+        camera.demoMoves = true
+        app.coordinator.open()
+        Thread.sleep(forTimeInterval: 0.7) // nothing on screen can change in the meantime
+        #expect(await app.until { camera.state == .running && camera.showsFiltered })
+        var frames = 0
+        let start = Date()
+        for _ in 0..<5 {
+            var arrived = false
+            camera.nextFrame { if $0 != nil { arrived = true; frames += 1 } }
+            _ = await app.until(2) { arrived }
+        }
+        #expect(frames == 5 && Date().timeIntervalSince(start) < 0.8, "\(frames) frames took \(Date().timeIntervalSince(start)) s")
+        await app.finish()
+    }
+
     /// Whether a picture has no colors in it.
     private func isGray(_ image: CGImage) -> Bool {
         let bitmap = NSBitmapImageRep(cgImage: image)
@@ -862,6 +881,7 @@ struct AppTests {
             app.coordinator.camera.demoMoves = n % 3 == 2
             app.coordinator.open()
             app.coordinator.showsEffects = n % 2 == 1
+            #expect(await app.until { app.coordinator.camera.state == .running }, "combination \(n)") // the shutter does nothing before that
             await app.settle(0.05)
             let window = try #require(app.coordinator.window)
             let content = try #require(window.contentView?.bounds.size)
