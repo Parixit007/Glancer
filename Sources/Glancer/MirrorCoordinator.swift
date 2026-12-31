@@ -40,6 +40,11 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     private var isWaitingForPopover = false
     /// The popover was dragged off the menu bar, so for now the mirror is a window. The next time it is a popover again.
     private(set) var isPulledOff = false
+    /// A popover can only be a rectangle. In any other shape the mirror is a window that hangs under the menu bar icon and otherwise acts like the popover.
+    private(set) var isHanging = false
+    /// Where it was put, to notice when someone drags it away.
+    private var hungAt = NSPoint.zero
+    private var isResizing = false
     /// The key that holds the picture still for as long as it is down.
     private var freezingKey: UInt16?
     /// Who had the keyboard before the popover took it.
@@ -91,7 +96,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     func open(from anchor: NSView? = nil) {
         guard !isOpen else { return }
         if preferences.presentation == .popover, let anchor = anchor ?? defaultAnchor() {
-            openPopover(from: anchor)
+            preferences.shape == .rectangle ? openPopover(from: anchor) : openPanel(hangingFrom: anchor)
         } else {
             openPanel()
         }
@@ -129,9 +134,10 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     private func didClose() {
         guard let home else { return }
-        let tookKeyboard = home == .popover || isPulledOff
+        let tookKeyboard = home == .popover || previousApp != nil
         self.home = nil
         isPulledOff = false
+        isHanging = false
         popover = nil
         isClosing = false
         isWaitingForPopover = false
@@ -203,7 +209,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     // MARK: Floating window
 
-    private var panelSize: NSSize { preferences.size(in: .window) }
+    private var panelSize: NSSize { preferences.mirrorSize }
 
     private var targetScreen: NSScreen {
         let fallback = NSScreen.main ?? NSScreen.screens[0]
@@ -214,7 +220,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         }
     }
 
-    private func openPanel(at frame: NSRect? = nil) {
+    private func openPanel(at frame: NSRect? = nil, hangingFrom anchor: NSView? = nil) {
         let panel = self.panel ?? MirrorPanel()
         if self.panel == nil {
             let view = NSHostingView(rootView: MirrorView(coordinator: self, home: .window))
@@ -224,10 +230,23 @@ final class MirrorCoordinator: NSObject, ObservableObject {
             self.panel = panel
         }
         home = .window
+        isHanging = anchor != nil
         style(panel)
-        panel.setFrame(frame ?? placementFrame(), display: true)
+        if let anchor { hang(panel, from: anchor) } else { panel.setFrame(frame ?? placementFrame(), display: true) }
         placed = (preferences.placement, preferences.display)
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Centers the mirror under the menu bar icon or the notch, as far as the screen allows.
+    private func hang(_ panel: MirrorPanel, from anchor: NSView) {
+        guard let bar = anchor.window else { return }
+        let icon = bar.convertToScreen(anchor.convert(anchor.bounds, to: nil)), screen = bar.screen ?? targetScreen
+        let size = ScreenSpot.fit(panelSize, in: largestSize(on: screen)), top = min(icon.minY, screen.visibleFrame.maxY) - 6
+        let frame = ScreenSpot.clamp(NSRect(x: icon.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height),
+                                     to: screen.visibleFrame.insetBy(dx: 8, dy: 0))
+        hungAt = frame.origin
+        panel.setFrame(frame, display: true)
+        hungAt = panel.frame.origin // macOS rounds it
     }
 
     /// Continues the drag that pulled the popover off, now with the window, until the button is released.
@@ -274,12 +293,13 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     }
 
     private func style(_ panel: MirrorPanel) {
-        panel.level = preferences.alwaysOnTop ? .floating : .normal
-        panel.collectionBehavior = preferences.alwaysOnTop
+        let isOnTop = preferences.alwaysOnTop || isHanging
+        panel.level = isHanging ? .statusBar : isOnTop ? .floating : .normal
+        panel.collectionBehavior = isOnTop
             ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.hasShadow = preferences.windowShadow
         panel.minSize = NSSize(width: preferences.shape.minimumSide, height: preferences.shape.minimumSide)
-        if preferences.shape.isSquare || preferences.aspect.ratio != nil {
+        if preferences.fixedRatio != nil {
             panel.contentAspectRatio = panelSize
         } else {
             panel.contentResizeIncrements = NSSize(width: 1, height: 1) // clears a previous fixed ratio
@@ -287,19 +307,23 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         panel.invalidateShadow()
     }
 
-    /// Resizes from the grip, keeping the top-left corner still.
+    /// Resizes from the grip, keeping the top-left corner still, or the top middle while it hangs under the icon.
     func resizePanel(from start: NSRect, by delta: NSSize) {
         guard let panel, home == .window else { return }
-        let ratio = preferences.shape.isSquare ? 1 : preferences.aspect.ratio
+        isResizing = true
         let bounds = largestSize(on: panel.screen ?? targetScreen)
-        panel.setFrame(WindowAspect.resize(start, by: delta, ratio: ratio, minimumSide: preferences.shape.minimumSide, in: bounds), display: true)
+        let delta = isHanging ? NSSize(width: delta.width * 2, height: delta.height) : delta
+        var frame = WindowAspect.resize(start, by: delta, ratio: preferences.fixedRatio.map { CGFloat($0) }, minimumSide: preferences.shape.minimumSide, in: bounds)
+        if isHanging { frame.origin.x = start.midX - frame.width / 2 }
+        panel.setFrame(frame, display: true)
+        hungAt = panel.frame.origin
     }
 
     func finishResizing() {
+        isResizing = false
         guard let panel, home == .window else { return }
-        let size = panel.frame.size
-        preferences.windowArea = size.width * size.height
-        if !preferences.shape.isSquare, preferences.aspect == .free { preferences.freeRatio = size.width / size.height }
+        preferences.resized(to: panel.frame.size)
+        if isHanging, let anchor = defaultAnchor() { hang(panel, from: anchor) }
     }
 
     /// The same limit that applies when the window opens.
@@ -309,7 +333,7 @@ final class MirrorCoordinator: NSObject, ObservableObject {
 
     /// Always kept, so "Where I leave it" is right even if it is chosen afterwards.
     private func rememberOrigin() {
-        guard let panel else { return }
+        guard let panel, home == .window, !isHanging, !isPulledOff else { return }
         guard preferences.lastOriginX != panel.frame.minX || preferences.lastOriginY != panel.frame.minY else { return }
         preferences.lastOriginX = panel.frame.minX
         preferences.lastOriginY = panel.frame.minY
@@ -318,14 +342,8 @@ final class MirrorCoordinator: NSObject, ObservableObject {
     // MARK: Settings changes, applied while the mirror is open
 
     func applyPreferences() {
-        guard let home else { return }
-        if preferences.presentation == .window { isPulledOff = false }
-        if home != preferences.presentation, !(preferences.presentation == .popover && (isPulledOff || defaultAnchor() == nil)) {
-            close()
-            // The popover closes with an animation, and the camera layer can't move until it has.
-            if isOpen { reopensAfterClosing = true } else { open() }
-            return
-        }
+        guard isOpen, !isClosing else { return }
+        moveIfNeeded()
         if home == .popover, let popover {
             let size = popoverSize(on: window?.screen)
             if popover.contentSize != size { popover.contentSize = size }
@@ -335,7 +353,11 @@ final class MirrorCoordinator: NSObject, ObservableObject {
             style(panel)
             let screen = panel.screen ?? targetScreen
             let size = ScreenSpot.fit(panelSize, in: largestSize(on: screen)), current = panel.frame
-            if let placed, placed != (preferences.placement, preferences.display), preferences.placement != .manual {
+            if isHanging {
+                if abs(size.width - current.width) > 2 || abs(size.height - current.height) > 2 {
+                    if let anchor = defaultAnchor() { hang(panel, from: anchor) }
+                }
+            } else if preferences.presentation == .window, let placed, placed != (preferences.placement, preferences.display), preferences.placement != .manual {
                 panel.setFrame(placementFrame(), display: true, animate: true)
             } else if abs(size.width - current.width) > 2 || abs(size.height - current.height) > 2 {
                 let resized = NSRect(x: current.midX - size.width / 2, y: current.maxY - size.height, width: size.width, height: size.height)
@@ -347,6 +369,34 @@ final class MirrorCoordinator: NSObject, ObservableObject {
         updateMic()
         if !preferences.reactionsEnabled { showsReactions = false }
         if !preferences.snapsEnabled { cancelCountdown() }
+    }
+
+    /// Moves the open mirror to where the settings now want it: in the popover, hanging under the icon or floating. The camera keeps running.
+    private func moveIfNeeded() {
+        if preferences.presentation == .window { isPulledOff = false }
+        let anchor = defaultAnchor(), isPlain = preferences.shape == .rectangle
+        if preferences.presentation == .popover, !isPulledOff {
+            guard let anchor else { return } // nothing to hang from: it stays where it is
+            guard isPlain ? home != .popover : !isHanging else { return }
+            leave()
+            isPlain ? openPopover(from: anchor) : openPanel(hangingFrom: anchor)
+        } else if home == .popover || isHanging {
+            leave()
+            openPanel()
+        }
+    }
+
+    private func leave() {
+        thaw()
+        rememberOrigin()
+        panel?.orderOut(nil)
+        isHanging = false
+        isWaitingForPopover = false
+        guard let old = popover else { return }
+        popover = nil
+        old.delegate = nil
+        old.animates = false
+        old.close()
     }
 
     private func updateMic() {
@@ -497,6 +547,15 @@ extension MirrorCoordinator: NSPopoverDelegate, NSWindowDelegate {
     }
 
     func windowDidEndLiveResize(_: Notification) { finishResizing() }
+
+    /// Dragging a hanging mirror away is the same as pulling the popover off: it stays there until it is closed.
+    func windowDidMove(_: Notification) {
+        guard isHanging, !isResizing, let panel, !panel.inLiveResize,
+              hypot(panel.frame.minX - hungAt.x, panel.frame.minY - hungAt.y) > 4 else { return }
+        isHanging = false
+        isPulledOff = true
+        style(panel)
+    }
 }
 
 /// Parts of macOS that people use together with the mirror, such as the Video menu and permission questions.

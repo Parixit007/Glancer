@@ -150,8 +150,32 @@ private struct MirrorPane: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in screens = NSScreen.screens }
     }
 
+    private var shape: some View {
+        Row("Shape", alignment: .center) {
+            HStack(spacing: 4) {
+                ForEach(MirrorShape.allCases) { shape in
+                    ShapeButton(shape: shape, isSelected: preferences.shape == shape) { preferences.shape = shape }
+                }
+            }
+        }
+    }
+
+    private var border: some View {
+        Row("Border") {
+            HStack(spacing: 10) {
+                Slider(value: $preferences.borderWidth, in: 0...12) { Text("Border") }.labelsHidden().frame(width: 220)
+                ColorPicker("Border color", selection: Binding(
+                    get: { Color(cgColor: preferences.borderColor.cgColor) },
+                    set: { preferences.borderColor = RGBA($0) ?? preferences.borderColor }), supportsOpacity: false)
+                    .labelsHidden().disabled(preferences.borderWidth == 0)
+            }
+            Toggle("Shadow", isOn: $preferences.windowShadow)
+        }
+    }
+
     private var popover: some View {
         Page {
+            shape
             Row("Size") {
                 Picker("Size", selection: Binding(get: { preferences.popoverSize }, set: { preferences.choose($0) })) {
                     ForEach(PopoverSize.allCases) { Text($0.title).tag($0) }
@@ -165,8 +189,9 @@ private struct MirrorPane: View {
                         Text("\(Int(size.width)) × \(Int(size.height))").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Let the picture fill the arrow", isOn: $preferences.popoverFillsArrow)
+                if preferences.shape == .rectangle { Toggle("Let the picture fill the arrow", isOn: $preferences.popoverFillsArrow) }
             }
+            if preferences.shape != .rectangle { border }
             Row("Close it when") {
                 Picker("Close it when", selection: $preferences.popoverClosing) { ForEach(PopoverClosing.allCases) { Text($0.title).tag($0) } }
                     .pickerStyle(.radioGroup).labelsHidden()
@@ -180,13 +205,7 @@ private struct MirrorPane: View {
 
     private var window: some View {
         Page {
-            Row("Shape", alignment: .center) {
-                HStack(spacing: 4) {
-                    ForEach(MirrorShape.allCases) { shape in
-                        ShapeButton(shape: shape, isSelected: preferences.shape == shape) { preferences.shape = shape }
-                    }
-                }
-            }
+            shape
             if !preferences.shape.isSquare {
                 Row("Proportions") {
                     Picker("Proportions", selection: $preferences.aspect) { ForEach(WindowAspect.allCases) { Text($0.title).tag($0) } }
@@ -196,16 +215,7 @@ private struct MirrorPane: View {
             if preferences.shape.usesCornerRadius {
                 Row("Corners", alignment: .center) { Slider(value: $preferences.cornerRadius, in: 0...1) { Text("Corners") }.labelsHidden().frame(width: 220) }
             }
-            Row("Border") {
-                HStack(spacing: 10) {
-                    Slider(value: $preferences.borderWidth, in: 0...12) { Text("Border") }.labelsHidden().frame(width: 220)
-                    ColorPicker("Border color", selection: Binding(
-                        get: { Color(cgColor: preferences.borderColor.cgColor) },
-                        set: { preferences.borderColor = RGBA($0) ?? preferences.borderColor }), supportsOpacity: false)
-                        .labelsHidden().disabled(preferences.borderWidth == 0)
-                }
-                Toggle("Shadow", isOn: $preferences.windowShadow)
-            }
+            border
             Rule()
             Row("Open it") {
                 Picker("Open it", selection: $preferences.placement) {
@@ -245,6 +255,8 @@ private struct DeskPreview: View {
     private let desk = CGSize(width: 356, height: 222)
     private let menuBar: CGFloat = 11
     private var isWindow: Bool { preferences.presentation == .window }
+    /// A plain popover has an arrow and looks like macOS's own. Everything else has the chosen shape and border.
+    private var isPlainPopover: Bool { !isWindow && preferences.shape == .rectangle }
 
     /// The mirror is drawn a little larger than life, so its shape is easy to see.
     private var mirrorSize: CGSize {
@@ -288,14 +300,14 @@ private struct DeskPreview: View {
                         .frame(width: target.width, height: target.height).offset(x: target.minX, y: target.minY)
                 }
             }
-            if !isWindow {
+            if isPlainPopover {
                 Triangle().fill(.white).frame(width: 14, height: 7).offset(x: icon - 7, y: home.minY - 6)
             }
             Image(decorative: DemoPicture.image, scale: 1).resizable().scaledToFill()
                 .frame(width: size.width, height: size.height)
                 .clipShape(outline)
-                .overlay(outline.stroke(border, lineWidth: isWindow ? preferences.borderWidth * 0.6 : 2).clipShape(outline))
-                .shadow(color: .black.opacity(isWindow && !preferences.windowShadow ? 0 : 0.35), radius: 5, y: 2)
+                .overlay(outline.stroke(border, lineWidth: isPlainPopover ? 2 : preferences.borderWidth * 0.6).clipShape(outline))
+                .shadow(color: .black.opacity(isPlainPopover || preferences.windowShadow ? 0.35 : 0), radius: 5, y: 2)
                 .contentShape(Rectangle())
                 .offset(x: home.minX + (dragged?.width ?? 0), y: home.minY + (dragged?.height ?? 0))
                 .gesture(DragGesture(minimumDistance: 2)
@@ -315,10 +327,10 @@ private struct DeskPreview: View {
     }
 
     private var outline: MirrorOutline {
-        MirrorOutline(shape: isWindow ? preferences.shape : .rectangle, cornerRadius: isWindow ? preferences.cornerRadius : 0.12)
+        MirrorOutline(shape: preferences.shape, cornerRadius: isWindow ? preferences.cornerRadius : 0.12)
     }
 
-    private var border: Color { isWindow ? Color(cgColor: preferences.borderColor.cgColor) : .white }
+    private var border: Color { isPlainPopover ? .white : Color(cgColor: preferences.borderColor.cgColor) }
 
     private func nearest(to home: CGRect) -> ScreenSpot? {
         guard let dragged else { return nil }

@@ -481,6 +481,99 @@ struct AppTests {
         await app.finish()
     }
 
+    // MARK: Shapes without a floating window
+
+    /// Where the menu bar icon is, on screen.
+    private func icon(of app: TestApp) -> NSRect { app.delegate.statusItem.button?.window?.frame ?? .zero }
+
+    @Test(arguments: MirrorShape.allCases) func everyShapeOpensUnderTheIcon(shape: MirrorShape) async throws {
+        let app = await TestApp { $0.presentation = .popover; $0.shape = shape; $0.popoverClosing = .clickAway }
+        app.coordinator.open()
+        #expect(await app.until { app.coordinator.window?.isVisible == true && app.coordinator.camera.state == .running })
+        let window = try #require(app.coordinator.window), screen = try #require(window.screen), icon = icon(of: app)
+        #expect(app.preferences.presentation == .popover, "a shape doesn't turn the setting to Floating Window")
+        #expect(abs(window.frame.maxY - icon.minY) < 24, "right under the menu bar: \(window.frame) \(icon)")
+        let isAtTheEdge = window.frame.maxX > screen.visibleFrame.maxX - 12 || window.frame.minX < screen.visibleFrame.minX + 12
+        #expect(abs(window.frame.midX - icon.midX) < 3 || isAtTheEdge, "in the middle under the icon: \(window.frame) \(icon)")
+        #expect(app.coordinator.isHanging == (shape != .rectangle))
+        if shape != .rectangle { #expect(app.coordinator.closesPanelOnClickAway, "it closes like the popover") }
+        app.coordinator.toggle()
+        #expect(await app.until { app.isFullyOff })
+        await app.finish()
+    }
+
+    @Test func choosingAShapeFromTheMenuKeepsThePopover() async throws {
+        let app = await TestApp { $0.presentation = .popover }
+        app.coordinator.open()
+        #expect(await app.until { app.coordinator.window?.isVisible == true })
+        for shape in [MirrorShape.circle, .heart, .rectangle, .star, .rectangle] {
+            let menu = app.delegate.makeMenu(), item = try #require(menu.items.first { $0.title == "Shape" }?.submenu?.items.first { $0.title == shape.title })
+            _ = item.target?.perform(item.action)
+            #expect(await app.until { app.coordinator.window?.isVisible == true && app.coordinator.isHanging == (shape != .rectangle) }, "\(shape)")
+            #expect(app.preferences.presentation == .popover && app.preferences.shape == shape)
+            #expect(app.coordinator.camera.state == .running, "the camera doesn't restart")
+            #expect(await app.until { (app.coordinator.camera.pictureLayer.superlayer?.delegate as? NSView)?.window === app.coordinator.window }, "\(shape)")
+            #expect(abs((app.coordinator.window?.frame.maxY ?? 0) - icon(of: app).minY) < 24, "\(shape)")
+        }
+        await app.finish()
+    }
+
+    @Test func draggingAHangingMirrorAwayKeepsItOpen() async throws {
+        let app = await TestApp { $0.presentation = .popover; $0.shape = .heart; $0.popoverClosing = .clickAway }
+        app.coordinator.open()
+        await app.settle(0.2)
+        let window = try #require(app.coordinator.window), size = window.frame.size
+        window.setFrameOrigin(NSPoint(x: window.frame.minX - 200, y: window.frame.minY - 150))
+        await app.settle()
+        #expect(app.coordinator.isPulledOff && !app.coordinator.isHanging && !app.coordinator.closesPanelOnClickAway)
+        let place = window.frame.origin
+        app.preferences.borderWidth = 5 // any other setting must leave it where it is
+        await app.settle(0.2)
+        #expect(window.frame.origin == place && window.frame.size == size)
+        app.coordinator.close()
+        app.coordinator.open()
+        #expect(app.coordinator.isHanging, "next time it is under the icon again")
+        await app.finish()
+    }
+
+    @Test func resizingAHangingMirrorKeepsItUnderTheIcon() async throws {
+        let app = await TestApp { $0.presentation = .popover; $0.shape = .circle; $0.popoverSize = .small }
+        app.coordinator.open()
+        await app.settle(0.2)
+        let window = try #require(app.coordinator.window), start = window.frame
+        app.coordinator.resizePanel(from: start, by: NSSize(width: 30, height: 60))
+        #expect(app.coordinator.isHanging && abs(window.frame.midX - start.midX) < 2 && window.frame.maxY == start.maxY)
+        app.coordinator.finishResizing()
+        await app.settle()
+        #expect(app.preferences.popoverSize == .custom && window.frame.width > start.width + 40)
+        #expect(app.coordinator.isHanging && abs(window.frame.width - window.frame.height) < 1)
+        let size = window.frame.size
+        app.coordinator.close()
+        app.coordinator.open()
+        await app.settle(0.2)
+        #expect(abs((app.coordinator.window?.frame.width ?? 0) - size.width) < 2, "the size is remembered")
+        await app.finish()
+    }
+
+    @Test func movingBetweenAllPlacesKeepsTheCameraOn() async {
+        let app = await TestApp { $0.presentation = .popover }
+        app.coordinator.open()
+        for (presentation, shape) in [(Presentation.popover, MirrorShape.star), (.window, .star), (.popover, .rectangle), (.window, .rectangle), (.popover, .arch), (.popover, .rectangle)] {
+            app.preferences.presentation = presentation
+            app.preferences.shape = shape
+            #expect(await app.until {
+                app.coordinator.window?.isVisible == true && app.coordinator.isHanging == (presentation == .popover && shape != .rectangle)
+                    && app.coordinator.home == (presentation == .popover && shape == .rectangle ? .popover : .window)
+            }, "\(presentation) \(shape)")
+            #expect(app.coordinator.camera.state == .running)
+            await app.settle(0.15)
+            #expect((app.coordinator.camera.pictureLayer.superlayer?.delegate as? NSView)?.window === app.coordinator.window, "\(presentation) \(shape)")
+        }
+        app.coordinator.close()
+        #expect(await app.until { app.isFullyOff })
+        await app.finish()
+    }
+
     @Test func choosingAWindowWhilePulledOffKeepsIt() async {
         let app = await TestApp { $0.presentation = .popover; $0.closeOnClickAway = true }
         app.coordinator.open()

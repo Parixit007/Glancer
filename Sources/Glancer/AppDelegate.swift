@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeMenu().popUp(positioning: nil, at: NSPoint(x: pointer.x - 14, y: pointer.y - 20), in: nil)
     }
 
-    private func makeMenu() -> NSMenu {
+    func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if updater.available != nil {
@@ -183,10 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shapes = NSMenu()
         shapes.autoenablesItems = false
         for shape in MirrorShape.allCases {
-            shapes.add(shape.title, on: preferences.presentation == .window && preferences.shape == shape) { [preferences] in
-                preferences.shape = shape
-                preferences.presentation = .window
-            }
+            shapes.add(shape.title, on: preferences.shape == shape) { [preferences] in preferences.shape = shape }
         }
         menu.add("Shape", symbol: "seal", submenu: shapes)
         menu.addItem(.separator())

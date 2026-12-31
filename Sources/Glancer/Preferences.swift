@@ -175,12 +175,30 @@ final class Preferences: ObservableObject {
         popoverSize = size
     }
 
+    /// The width-to-height ratio that resizing keeps, or nil if any will do.
+    var fixedRatio: Double? {
+        shape.isSquare ? 1 : (presentation == .popover ? .wide : aspect).ratio.map { Double($0) }
+    }
+
+    /// The size someone gave the mirror by pulling its corner.
+    func resized(to size: CGSize) {
+        let area = size.width * size.height
+        if presentation == .popover {
+            popoverCustomWidth = (area * 16 / 9).squareRoot().rounded()
+            popoverSize = .custom
+        } else {
+            windowArea = area
+            if !shape.isSquare, aspect == .free { freeRatio = size.width / size.height }
+        }
+    }
+
     /// The mirror's size, in whichever home it opens.
     var mirrorSize: CGSize { size(in: presentation) }
 
     func size(in home: Presentation) -> CGSize {
         switch home {
-        case .popover: CGSize(width: popoverWidth, height: (popoverWidth * 9 / 16).rounded())
+        // Every shape covers as much of the screen as the plain popover does.
+        case .popover: WindowAspect.wide.size(area: popoverWidth * popoverWidth * 9 / 16, shape: shape, freeRatio: 16 / 9)
         case .window: aspect.size(area: windowArea, shape: shape, freeRatio: freeRatio)
         }
     }
